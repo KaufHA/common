@@ -2910,12 +2910,12 @@ void WebServer::clear_wifi(AsyncWebServerRequest *request) {
     stream->print(ESPHOME_F("</body></html>"));
     request->send(stream);
 
-#ifdef USE_ESP8266
-    // Delay reboot briefly so HTTP response can flush to the client.
-    this->set_timeout(250, []() { wifi::global_wifi_component->save_wifi_sta("initial_ap", "asdfasdfasdfasdf"); });
-#else
-    this->defer([]() { wifi::global_wifi_component->save_wifi_sta("initial_ap", "asdfasdfasdfasdf"); });
-#endif
+    // Wait briefly so the response reaches the client, then save and reboot (save_wifi_sta() alone doesn't
+    // reconnect while connected)
+    this->set_timeout(250, []() {
+      wifi::global_wifi_component->save_wifi_sta("initial_ap", "asdfasdfasdfasdf");
+      App.safe_reboot();
+    });
 
   } else {
     stream->print(ESPHOME_F("This function is only available for devices that have the Wi-Fi AP enabled."));
@@ -2935,16 +2935,16 @@ void WebServer::save_wifi(AsyncWebServerRequest *request) {
   AsyncResponseStream *stream = request->beginResponseStream(ESPHOME_F("text/html"));
   stream->addHeader(ESPHOME_F("Access-Control-Allow-Origin"), ESPHOME_F("*"));
   stream->print(ESPHOME_F("<!DOCTYPE html><html><head><meta charset=UTF-8><link rel=icon href=data:></head><body>"));
-  stream->print(ESPHOME_F("Saving new wifi credentials.<br><br>"));
+  stream->print(ESPHOME_F("Saving new wifi credentials and rebooting.<br><br>"));
   stream->print(ESPHOME_F("</body></html>"));
   request->send(stream);
 
-#ifdef USE_ESP8266
-  // Delay reboot briefly so HTTP response can flush to the client.
-  this->set_timeout(250, [ssid, psk]() { wifi::global_wifi_component->save_wifi_sta(ssid, psk); });
-#else
-  this->defer([ssid, psk]() { wifi::global_wifi_component->save_wifi_sta(ssid, psk); });
-#endif
+  // Wait briefly so the response reaches the client, then save and reboot (save_wifi_sta() alone doesn't
+  // reconnect while connected)
+  this->set_timeout(250, [ssid, psk]() {
+    wifi::global_wifi_component->save_wifi_sta(ssid, psk);
+    App.safe_reboot();
+  });
 }
 
 // KAUF: add function to dump out all JSON at /state
