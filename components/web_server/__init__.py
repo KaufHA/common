@@ -97,7 +97,6 @@ CONF_FEATURED_ENTITY = "featured_entity"
 PRODUCT_DEFINE_MAP = {
     "plf10": "KAUF_PRODUCT_PLF10",
     "plf12": "KAUF_PRODUCT_PLF12",
-    "plf14": "KAUF_PRODUCT_PLF14",
     "bulb": "KAUF_PRODUCT_BULB",
     "srf10": "KAUF_PRODUCT_SRF10",
 }
@@ -322,7 +321,6 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_LOG, default=True): cv.boolean,
 
             # KAUF: add a couple options
-            cv.Optional("sensor_4m"): cv.boolean,
             cv.Optional(CONF_PRODUCT): cv.one_of(*PRODUCT_DEFINE_MAP, lower=True),
             cv.Optional(CONF_FACTORY, default=False): cv.boolean,
             cv.Optional(CONF_FEATURED_ENTITY): cv.string,
@@ -661,9 +659,6 @@ async def to_code(config: ConfigType) -> None:
         cg.add_define("USE_WEBSERVER_SORTING")
         add_sorting_groups(var, sorting_group_config)
 
-    # KAUF: implement sensor_4m option
-    if "sensor_4m" in config:
-        cg.add_define("SENSOR_4M", config["sensor_4m"])
     if (product := config.get(CONF_PRODUCT)) is not None:
         cg.add_define(PRODUCT_DEFINE_MAP[product])
     if config.get(CONF_FACTORY):

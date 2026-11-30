@@ -1,5 +1,5 @@
 __init__.py
-  - adds sensor_4m option to indicate whether the device is a 1m or 4m device
+  - OTA upload refuses -1m/-4m filenames that do not match the flash chip size (ESP8266 only)
 
 server_index_v2.h
   - different file generated from our repo

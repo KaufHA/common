@@ -14,6 +14,7 @@
 #include <algorithm>
 #ifdef USE_ESP8266
 #include <StreamString.h>
+#include "esphome/components/esp8266/core.h"  // KAUF: flash_is_4m()
 #endif
 
 namespace esphome::web_server {
@@ -99,25 +100,24 @@ static uint16_t kauf_check_filename(const PlatformString &filename) {
     return 2;
   }
 
-  // if used, confirm filename does not conflict with sensor value
-#ifdef SENSOR_4M
-  if (SENSOR_4M && str.find("-1m") != std::string::npos) {
+  // KAUF: refuse a -1m/-4m file that doesn't match the flash chip actually fitted
+#ifdef USE_ESP8266
+  const bool is_4m = esp8266::flash_is_4m();
+  if (is_4m && str.find("-1m") != std::string::npos) {
     ESP_LOGD(TAG, "***** Apparently trying to flash 1M firmware over 4M version *****");
     return 3;
   }
 
-  if (!SENSOR_4M && str.find("-4m") != std::string::npos) {
+  if (!is_4m && str.find("-4m") != std::string::npos) {
     ESP_LOGD(TAG, "***** Apparently trying to flash 4M firmware over 1M version *****");
     return 3;
   }
-#endif // SENSOR_4M
+#endif // USE_ESP8266
 
   // check filename does not contain a different product's string
-  static const char *const all_products[] = {"plf10", "plf12", "plf14", "srf10", "rgbsw", "bulb", "plug"};
+  static const char *const all_products[] = {"plf10", "plf12", "plf14", "srf10", "srf12", "rgbsw", "bulb", "plug"};
 #if defined(KAUF_PRODUCT_PLF12)
   static const char *const my_product = "plf12";
-#elif defined(KAUF_PRODUCT_PLF14)
-  static const char *const my_product = "plf14";
 #elif defined(KAUF_PRODUCT_PLF10)
   static const char *const my_product = "plf10";
 #elif defined(KAUF_PRODUCT_BULB)

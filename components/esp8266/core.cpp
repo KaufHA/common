@@ -4,8 +4,19 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include <Arduino.h>
+extern "C" {
+#include "spi_flash.h"
+}
 
 namespace esphome {
+
+namespace esp8266 {
+bool flash_is_4m() {
+  // only trust sane capacity codes (4, 8 or 16 MiB); a misread counts as not 4m
+  const uint8_t capacity = (spi_flash_get_id() >> 16) & 0xFF;
+  return capacity >= 0x16 && capacity <= 0x18;
+}
+}  // namespace esp8266
 
 // HAL functions live in hal.cpp. This file keeps only the ESP8266-specific
 // firmware bootstrap (Tasmota OTA magic bytes, optional GPIO pre-init).

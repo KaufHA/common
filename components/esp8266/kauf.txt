@@ -2,6 +2,9 @@ __init__.py
   - adds start_free option
   - adds validation for all the other components' forced_addr settings
 
+core.h / core.cpp
+  - adds esp8266::flash_is_4m(), a hardware check of the flash chip size (JEDEC ID)
+
 preferences.cpp
   - implements forced_addr and forced_hash scheme
   

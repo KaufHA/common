@@ -4,6 +4,7 @@
 #include "esphome/core/version.h"
 
 #include "esphome/components/json/json_util.h"
+#include "esphome/components/esp8266/core.h"
 #include "esphome/components/network/util.h"
 
 namespace esphome::kauf_esp8266_update {
@@ -151,6 +152,11 @@ void KaufEsp8266Update::update_task(void *params) {
       size_t pos = url.find("{version}");
       if (pos != std::string::npos)
         url.replace(pos, 9, info->latest_version);
+      // {flash} -> "1m"/"4m" from the chip itself, not the running build, so the link
+      // always matches the -1m/-4m file the web OTA filename check will accept
+      pos = url.find("{flash}");
+      if (pos != std::string::npos)
+        url.replace(pos, 7, esp8266::flash_is_4m() ? "4m" : "1m");
       info->firmware_url = std::move(url);
     }
   }
@@ -180,20 +186,26 @@ defer:
     const std::string &latest = result->info.latest_version;
     const std::string &current = result->info.current_version;
 
-    // Parse "major.minor" version strings and compare numerically.
+    // Versions are decimals: "1.42" is newer than "1.416" and "2.02" newer than "2.017".
+    // Compare the whole part, then the fraction digit by digit (missing digits count as 0).
     // current >= latest means no update needed (handles device ahead of manifest).
-    auto parse_version = [](const std::string &v, int &major, int &minor) {
-      const char *s = v.c_str();
-      major = atoi(s);
-      const char *dot = strchr(s, '.');
-      minor = dot ? atoi(dot + 1) : 0;
+    auto version_cmp = [](const std::string &a, const std::string &b) -> int {
+      int a_whole = atoi(a.c_str()), b_whole = atoi(b.c_str());
+      if (a_whole != b_whole)
+        return a_whole < b_whole ? -1 : 1;
+      const char *af = strchr(a.c_str(), '.');
+      const char *bf = strchr(b.c_str(), '.');
+      af = af ? af + 1 : "";
+      bf = bf ? bf + 1 : "";
+      while (isdigit((unsigned char) *af) || isdigit((unsigned char) *bf)) {
+        char ac = isdigit((unsigned char) *af) ? *af++ : '0';
+        char bc = isdigit((unsigned char) *bf) ? *bf++ : '0';
+        if (ac != bc)
+          return ac < bc ? -1 : 1;
+      }
+      return 0;
     };
-    int cur_maj, cur_min, lat_maj, lat_min;
-    parse_version(current, cur_maj, cur_min);
-    parse_version(latest, lat_maj, lat_min);
-    bool up_to_date = latest.empty() ||
-                      (cur_maj > lat_maj) ||
-                      (cur_maj == lat_maj && cur_min >= lat_min);
+    bool up_to_date = latest.empty() || version_cmp(current, latest) >= 0;
 
     bool trigger_update_available = false;
     update::UpdateState new_state;

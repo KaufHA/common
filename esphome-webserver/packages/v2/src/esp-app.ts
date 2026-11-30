@@ -155,9 +155,9 @@ export default class EspApp extends LitElement {
     });
     const handleUpdateState = (e: Event) => {
       const data = JSON.parse((e as MessageEvent).data);
-      const id: string = data.id || "";
-      const nameId: string = data.name_id || "";
-      if (!id.startsWith("update-") && !nameId.startsWith("update/")) return;
+      // id is "update/<name>" on current ESPHome; older builds sent "update-<object_id>" plus name_id
+      const id: string = data.name_id || data.id || "";
+      if (!id.startsWith("update/") && !id.startsWith("update-")) return;
       if (data.state === "UPDATE AVAILABLE") {
         const url = data.firmware_url || data.release_url;
         if (url) {
@@ -175,7 +175,8 @@ export default class EspApp extends LitElement {
 
     const handle4mState = (e: Event) => {
       const data = JSON.parse((e as MessageEvent).data);
-      if (data.id === "binary_sensor-4mib" || data.name_id === "binary_sensor/4MiB") {
+      const id: string = data.name_id || data.id || "";
+      if (id === "binary_sensor/4MiB" || id === "binary_sensor-4mib") {
         this.sensor4m = data.value === true;
       }
     };
@@ -290,7 +291,7 @@ export default class EspApp extends LitElement {
     </p>`;
   }
 
-  static readonly ALL_PRODUCTS = ["plf10", "plf12", "plf14", "srf10", "rgbsw", "bulb", "plug"];
+  static readonly ALL_PRODUCTS = ["plf10", "plf12", "plf14", "srf10", "srf12", "rgbsw", "bulb", "plug"];
 
   handleOtaFileChange = (e: Event) => {
     const input = e.target as HTMLInputElement;
