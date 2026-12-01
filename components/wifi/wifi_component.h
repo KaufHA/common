@@ -1265,6 +1265,11 @@ class WiFiComponent final : public Component {
 
 extern WiFiComponent *global_wifi_component;  // NOLINT(cppcoreguidelines-avoid-non-const-global-variables)
 
+#ifdef USE_ESP8266
+// KAUF: checks and repairs the SDK's saved Wi-Fi settings, see kauf_sdk_settings.cpp
+void kauf_check_sdk_wifi_settings();
+#endif
+
 /// Guards WiFiComponent::scan_result_. Invariant: every mutation and every read
 /// from outside the main loop holds this lock, and holders only do bounded work
 /// (never unbounded waits or network sends). On every platform where the lock is

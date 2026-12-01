@@ -654,6 +654,9 @@ static const char *eap_phase2_to_str(esp_eap_ttls_phase2_types type) {
 #endif
 
 void WiFiComponent::setup() {
+#ifdef USE_ESP8266
+  kauf_check_sdk_wifi_settings();  // KAUF: repair corrupt SDK Wi-Fi settings before Wi-Fi starts
+#endif
   this->wifi_pre_setup_();
 
 #if defined(USE_ESP32) && defined(USE_WIFI_RUNTIME_POWER_SAVE)

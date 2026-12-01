@@ -13,7 +13,17 @@ wifi_component.cpp:
   - hard-codes the AP timeout to 15s if the default credentials are being used
   - adds project version to the wifi AP name
   - allow disabling of scanning for wifi networks
+  - on ESP8266, calls kauf_check_sdk_wifi_settings() (kauf_sdk_settings.cpp) at the start of setup()
 
 
 wifi_component.h:
   - adds declarations for the above-mentioned functionality
+  - declares kauf_check_sdk_wifi_settings() (ESP8266 only)
+
+kauf_sdk_settings.cpp (Kauf-only file):
+  - checks the SDK's saved wifi settings before wifi starts; if they're corrupt (e.g. leftovers of an OTA staged
+    over the 1m SDK sectors by 4m firmware, which crash the SDK when the AP starts), resets them with
+    system_restore() and restarts (the SDK only picks up the restored settings after a reboot); an RTC flag
+    stops the boot after a restore from restoring again, so it can't boot-loop
+  - counts crash resets in a row (in RTC memory) and resets the SDK's saved wifi settings and restarts on
+    the third, in case corrupt settings the check can't see are crashing the AP
