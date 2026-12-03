@@ -1,6 +1,9 @@
 __init__.py
   - OTA upload refuses -1m/-4m filenames that do not match the flash chip size (ESP8266 only)
 
+event_source.cpp
+  - with KAUF_FACTORY, shows internal entities on the event stream while the factory routine runs
+
 server_index_v2.h
   - different file generated from our repo
 
@@ -8,7 +11,6 @@ web_server.cpp
   - outputs more device details to UI
   - adds endpoints for "/reset", "/clear", "/wifisave",
   - with KAUF_FACTORY, shows and allows REST access to internal entities while the factory routine runs
-
 
 web_server.h
   - declarations for functions implementing new endpoints

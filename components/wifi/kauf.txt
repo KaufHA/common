@@ -13,6 +13,7 @@ wifi_component.cpp:
   - hard-codes the AP timeout to 15s if the default credentials are being used
   - adds project version to the wifi AP name
   - allow disabling of scanning for wifi networks
+  - starts a scan as soon as the fallback AP comes up, so the captive portal lists networks right away
   - on ESP8266, calls kauf_check_sdk_wifi_settings() (kauf_sdk_settings.cpp) at the start of setup()
 
 

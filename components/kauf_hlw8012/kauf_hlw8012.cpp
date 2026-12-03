@@ -145,7 +145,7 @@ void Kauf_HLW8012Component::loop() {
     // if increased or decreased by configured percentage since last published
     if ( ( this->last_sensed_power_ > (this->last_published_power_ * (1.0f+this->early_publish_percent_)) ) ||
          ( this->last_sensed_power_ < (this->last_published_power_ * (1.0f-this->early_publish_percent_)) ) ) {
-      ESP_LOGD(TAG, "Pub early %");
+      ESP_LOGD(TAG, "Pub early %%");
       this->update(); }
   }
 
