@@ -1,5 +1,6 @@
 #pragma once
 
+#include "esphome/core/defines.h"
 #include "esphome/core/component.h"
 #include "esphome/core/hal.h"
 #include "esphome/components/sensor/sensor.h"
@@ -13,39 +14,41 @@ enum HLW8012SensorModels {
   HLW8012_SENSOR_MODEL_BL0937
 };
 
-// copied from pulse_width component
-/// Store data in a class that doesn't use multiple-inheritance (vtables in flash)
+// Counts rising edges on CF / CF1 in an ISR.  The main loop never does arithmetic between
+// micros() and an ISR-written timestamp without taking an atomic snapshot first.  The old code
+// computed "micros() - last_rise_" unprotected; if an edge landed between the two reads the
+// subtraction underflowed to ~4.29e9 us, which looked like a timeout and produced a false 0 W.
+// The faster the pulses (i.e., the higher the load), the more often that happened.
 class Kauf_HLWSensorStore {
  public:
-  void setup(InternalGPIOPin *pin) {
-    pin->setup();
-    this->pin_ = pin->to_isr();
-    this->last_rise_ = micros();
-    pin->attach_interrupt(&Kauf_HLWSensorStore::gpio_intr, this, gpio::INTERRUPT_ANY_EDGE);
-  }
-  static void gpio_intr(Kauf_HLWSensorStore *arg);
-  uint32_t get_last_rise() const { return last_rise_; }
+  struct Snapshot {
+    uint32_t count;      // total rising edges accepted
+    uint32_t last_rise;  // micros() of last accepted rising edge
+    uint32_t now;        // micros() read after last_rise, so (now - last_rise) can never underflow
+#ifdef USE_KAUF_HLW8012_DEBUG
+    uint32_t glitches;   // edges rejected as too close to the previous one
+#endif
+  };
 
-  uint32_t get_last_period() const { return this->last_period_; }
-  bool get_valid() const { return this->valid_; }
-  void clr_valid() { this->valid_ = false; }
-  void reset();
+  void setup(InternalGPIOPin *pin);
+  static void gpio_intr(Kauf_HLWSensorStore *arg);
+  Snapshot snapshot();
 
  protected:
   ISRInternalGPIOPin pin_;
-  volatile uint32_t last_period_{0};
+  volatile uint32_t count_{0};
   volatile uint32_t last_rise_{0};
-
-  volatile bool skip_{true};
-  volatile bool valid_{false};
+#ifdef USE_KAUF_HLW8012_DEBUG
+  volatile uint32_t glitches_{0};
+#endif
 };
-
 
 
 class Kauf_HLW8012Component final : public PollingComponent {
   SUB_SENSOR(voltage)
   SUB_SENSOR(current)
   SUB_SENSOR(power)
+  SUB_SENSOR(average_power)
 
   public:
   void setup() override;
@@ -64,26 +67,36 @@ class Kauf_HLW8012Component final : public PollingComponent {
   void set_early_publish_percent_min_power(float min_power_in);
   void set_early_publish_absolute(float absolute_in);
 
+  // tuning knobs for the sampling / confirmation logic
+  void set_sample_interval(uint32_t ms) { sample_interval_us_ = ms * 1000; }
+  void set_confirm_time(uint32_t ms) { confirm_ms_ = ms; }
+  void set_confirm_samples(uint8_t n) { confirm_samples_ = n; }
+  void set_confirm_tolerance(float percent) { confirm_tol_ = percent / 100.0f; }
+  void set_cf1_settle(uint32_t ms) { cf1_settle_us_ = ms * 1000; }
+  void set_min_interval(uint32_t ms) { min_interval_ms_ = ms; }
+
   void enable_early_publish()  { this->enable_early_publish_ = true; }
   void disable_early_publish() { this->enable_early_publish_ = false; }
 
  protected:
   void loop() override;
 
-  float period_to_power(float period_in);
-  float period_to_current(float period_in);
-  float period_to_voltage(float period_in);
-  float period_to_hz(float period_in);
-  void change_mode();
+  void loop_power_();
+  void loop_cf1_();
+  void check_early_publish_();
+  bool change_triggers_(float value) const;
+  void clear_pending_() { this->pending_ = false; }
 
-  void actually_publish();
+  float hz_(uint32_t edges, uint32_t span_us) const {
+    return span_us == 0 ? 0.0f : (float) edges * 1000000.0f / (float) span_us;
+  }
+  void change_mode();
+  void actually_publish(const char *reason);
 
   uint32_t nth_value_{0};
-  bool current_mode_{false};
   float current_resistor_{0.001};
   float voltage_divider_{2351};
   HLW8012SensorModels sensor_model_{HLW8012_SENSOR_MODEL_HLW8012};
-  uint64_t cf_total_pulses_{0};
   GPIOPin *sel_pin_;
   InternalGPIOPin *cf_pin_;
   Kauf_HLWSensorStore cf_store_;
@@ -94,17 +107,46 @@ class Kauf_HLW8012Component final : public PollingComponent {
   float current_multiplier_{0.0f};
   float power_multiplier_{0.0f};
 
+  // average_power: pulses counted between consecutive update() calls.  Never early-published, so
+  // a consumer integrating it with the "right" method (total_daily_energy's default) gets exactly
+  // pulse count x energy per pulse.  The N vs N+1 edge quantization this has is invisible there.
+  bool avg_ref_valid_{false};
+  uint32_t avg_ref_count_{0};
+  uint32_t avg_ref_us_{0};
+
   float last_published_power_{0.0f};
   float last_sensed_power_{0.0f};
   float last_sensed_current_{0.0f};
   float last_sensed_voltage_{0.0f};
 
-  uint32_t last_period_power_{0};
-  uint32_t last_period_power_1_{0};
-  uint32_t last_period_current_{0};
-  uint32_t last_period_current_1_{0};
-  uint32_t last_period_voltage_{0};
-  uint32_t last_period_voltage_1_{0};
+  // power (CF) sampling.  A sample is the average pulse rate between two rising edges that are at
+  // least sample_interval apart, so one late/missed edge is diluted across the whole window.
+  bool pw_ref_valid_{false};
+  uint32_t pw_ref_count_{0};
+  uint32_t pw_ref_rise_{0};
+  uint32_t pw_avg_period_us_{0};   // average period of the most recent sample
+  uint32_t pw_sample_seq_{0};      // increments on every new sample
+  uint32_t pw_checked_seq_{0};     // last sample seq looked at by early publish
+  enum PowerState : uint8_t { PW_SAMPLE, PW_BOUND, PW_TIMEOUT } pw_state_{PW_TIMEOUT};
+
+  // current/voltage (CF1) sampling, same idea but per SEL mode
+  bool current_mode_{false};
+  uint32_t cf1_mode_start_us_{0};
+  bool cf1_settled_{false};
+  uint32_t cf1_settle_count_{0};
+  bool cf1_ref_valid_{false};
+  uint32_t cf1_ref_count_{0};
+  uint32_t cf1_ref_rise_{0};
+
+  // early publish confirmation
+  bool pending_{false};
+  bool pending_bound_{false};
+  bool bound_published_{false};   // one falling-bound publish per quiet period; then wait for timeout
+  bool periodic_due_{false};       // update() deferred its publish for a pending candidate
+  uint32_t periodic_due_ms_{0};
+  uint32_t pending_start_ms_{0};
+  uint8_t pending_samples_{0};
+  float pending_ref_{0.0f};
 
   bool do_early_publish_percent_{false};
   float early_publish_percent_{0};
@@ -113,9 +155,21 @@ class Kauf_HLW8012Component final : public PollingComponent {
   float early_publish_absolute_{0};
   bool enable_early_publish_{false};
 
-  uint32_t timeout_us_{9000000};
-  bool power_time_out_{false};
-  bool current_time_out_{false};
+  // defaults for the YAML options; sensor.py has no schema defaults, so these are the only copy
+  uint32_t timeout_us_{3000000};   // 3 s, same as sub_hlw_timeout in the kauf-plugs packages
+  uint32_t sample_interval_us_{200000};
+  uint32_t confirm_ms_{400};
+  uint8_t confirm_samples_{3};
+  float confirm_tol_{0.15f};
+  uint32_t cf1_settle_us_{20000};
+  uint32_t min_interval_ms_{1000};
+  uint32_t last_publish_ms_{0};
+
+#ifdef USE_KAUF_HLW8012_DEBUG
+  // diagnostics, compiled in only with `debug: true`
+  uint32_t rejected_candidates_{0};
+  uint32_t last_diag_ms_{0};
+#endif
 };
 
 }  // namespace esphome::kauf_hlw8012

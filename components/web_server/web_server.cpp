@@ -391,9 +391,9 @@ json::SerializationBuffer<> WebServer::get_config_json() {
 
   // KAUF: Feature entity whose name matches the device-friendly name (compile-time decision)
   if (!this->featured_name_.empty()) {
-    root[ESPHOME_F("featured_name")] = this->featured_name_;
+    root[ESPHOME_F("featured_name")] = linked(this->featured_name_);
   } else {
-    root[ESPHOME_F("featured_name")] = App.get_friendly_name().empty() ? App.get_name() : App.get_friendly_name();
+    root[ESPHOME_F("featured_name")] = linked(App.get_friendly_name().empty() ? App.get_name() : App.get_friendly_name());
   }
   char comment_buffer[Application::ESPHOME_COMMENT_SIZE_MAX];
   App.get_comment_string(comment_buffer);
@@ -408,12 +408,12 @@ json::SerializationBuffer<> WebServer::get_config_json() {
   root[ESPHOME_F("uptime")] = uptime_seconds();
 
   // KAUF: print out additional information
-  root[ESPHOME_F("esph_v")] = ESPHOME_VERSION;
+  root[ESPHOME_F("esph_v")] = linked(ESPHOME_VERSION);
 
-  root[ESPHOME_F("proj_n")] = project_name;
+  root[ESPHOME_F("proj_n")] = linked(project_name);
 
 #ifdef ESPHOME_PROJECT_VERSION
-  root[ESPHOME_F("proj_v")] = ESPHOME_PROJECT_VERSION;
+  root[ESPHOME_F("proj_v")] = linked(ESPHOME_PROJECT_VERSION);
 #else
   root[ESPHOME_F("proj_v")] = "unknown";
 #endif
@@ -437,19 +437,19 @@ json::SerializationBuffer<> WebServer::get_config_json() {
 #endif
   char mac_buf[MAC_ADDRESS_PRETTY_BUFFER_SIZE];
   root[ESPHOME_F("mac_addr")]  = get_mac_address_pretty_into_buffer(mac_buf);
-  root[ESPHOME_F("hostname")]  = App.get_name();
+  root[ESPHOME_F("hostname")]  = linked(App.get_name());
   char build_time_buffer[Application::BUILD_TIME_STR_SIZE];
   App.get_build_time_string(build_time_buffer);
   root[ESPHOME_F("build_ts")]  = build_time_buffer;
   root[ESPHOME_F("cfg_hash")]  = App.get_config_hash();
 
   JsonObject kauf_ui = root[ESPHOME_F("kauf_ui")].to<JsonObject>();
-  kauf_ui[ESPHOME_F("display_name")] = product_ui.display_name;
-  kauf_ui[ESPHOME_F("product_url")] = product_ui.product_url;
-  kauf_ui[ESPHOME_F("update_url")] = product_ui.update_url;
-  kauf_ui[ESPHOME_F("ota_warning")] = product_ui.ota_warning;
-  kauf_ui[ESPHOME_F("factory_warning")] = product_ui.factory_warning;
-  kauf_ui[ESPHOME_F("product_id")] = product_ui.product_id;
+  kauf_ui[ESPHOME_F("display_name")] = linked(product_ui.display_name);
+  kauf_ui[ESPHOME_F("product_url")] = linked(product_ui.product_url);
+  kauf_ui[ESPHOME_F("update_url")] = linked(product_ui.update_url);
+  kauf_ui[ESPHOME_F("ota_warning")] = linked(product_ui.ota_warning);
+  kauf_ui[ESPHOME_F("factory_warning")] = linked(product_ui.factory_warning);
+  kauf_ui[ESPHOME_F("product_id")] = linked(product_ui.product_id);
 
   return builder.serialize();
 }
@@ -2459,17 +2459,17 @@ void WebServer::handleRequest(AsyncWebServerRequest *request) {
     return;
   }
 
-  if (url == "/reset") {
+  if (url == ESPHOME_F("/reset")) {
     this->reset_flash(request);
     return;
   }
 
-  if (url == "/clear") {
+  if (url == ESPHOME_F("/clear")) {
     this->clear_wifi(request);
     return;
   }
 
-  if (url == "/wifisave") {
+  if (url == ESPHOME_F("/wifisave")) {
     if ( wifi::global_wifi_component->get_initial_ap() ) {
       this->save_wifi(request); }
     else {
@@ -2695,8 +2695,8 @@ void WebServer::clear_wifi(AsyncWebServerRequest *request) {
 
 // KAUF: function to save new wifi credentials
 void WebServer::save_wifi(AsyncWebServerRequest *request) {
-  std::string ssid = request->arg("ssid").c_str();
-  std::string psk = request->arg("psk").c_str();
+  std::string ssid = request->arg(ESPHOME_F("ssid")).c_str();
+  std::string psk = request->arg(ESPHOME_F("psk")).c_str();
   ESP_LOGI(TAG, "Captive Portal Requested WiFi Settings Change:");
   ESP_LOGI(TAG, "  SSID='%s'", ssid.c_str());
   ESP_LOGI(TAG, "  Password=" LOG_SECRET("'%s'"), psk.c_str());

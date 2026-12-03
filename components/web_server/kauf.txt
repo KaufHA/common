@@ -1,5 +1,6 @@
 __init__.py
-  - OTA upload refuses -1m/-4m filenames that do not match the flash chip size (ESP8266 only)
+  - adds options: product (sets a KAUF_PRODUCT_* define), factory (sets KAUF_FACTORY_FIRMWARE), featured_entity
+  - validates that featured_entity matches the name of an entity in the configuration
 
 event_source.cpp
   - with KAUF_FACTORY, shows internal entities on the event stream while the factory routine runs
@@ -17,3 +18,4 @@ web_server.h
 
 ota/ota_web_server.cpp
   - additional error checking
+  - OTA upload refuses -1m/-4m filenames that do not match the flash chip size (ESP8266 only)

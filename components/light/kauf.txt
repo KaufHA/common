@@ -1,12 +1,14 @@
 __init__.py:
   - adds configuration for forced_addr and forced_hash
+  - adds migrate_from_old_hash option (false = migrate hash only, true = also convert the pre-2025.7.0 data layout)
 
 base_light_effects.h:
   - adds assignment for color temperature in FlickerLightEffect
 
 light_state.cpp
   - implements forced_addr and forced_hash in preferences setup
-  - always saves on/off value
+  - with migrate_from_old_hash, loads state saved under forced_hash - 1 and re-saves it under forced_hash
 
 light_state.h
   - adds declarations for forced_addr and forced_hash
+  - adds LightStateRTCStateOld, the pre-2025.7.0 saved state layout, for migration

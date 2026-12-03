@@ -57,8 +57,8 @@ void CaptivePortal::handle_config(AsyncWebServerRequest *request) {
   const char *mac_str = get_mac_address_pretty_into_buffer(mac_s);
 
   root[ESPHOME_F("mac")] = mac_str;
-  root[ESPHOME_F("name")] = App.get_name();
-  root[ESPHOME_F("esph_v")] = ESPHOME_VERSION;
+  root[ESPHOME_F("name")] = json::linked(App.get_name());
+  root[ESPHOME_F("esph_v")] = json::linked(ESPHOME_VERSION);
   root[ESPHOME_F("soft_ssid")] = wifi::global_wifi_component->soft_ssid;
   root[ESPHOME_F("hard_ssid")] = wifi::global_wifi_component->hard_ssid;
 #ifdef USE_ESP8266
@@ -76,18 +76,18 @@ void CaptivePortal::handle_config(AsyncWebServerRequest *request) {
   char build_time_buffer[Application::BUILD_TIME_STR_SIZE];
   App.get_build_time_string(build_time_buffer);
   root[ESPHOME_F("build_ts")] = build_time_buffer;
-  root[ESPHOME_F("proj_n")] = project_name;
+  root[ESPHOME_F("proj_n")] = json::linked(project_name);
 #ifdef ESPHOME_PROJECT_VERSION
-  root[ESPHOME_F("proj_v")] = ESPHOME_PROJECT_VERSION;
+  root[ESPHOME_F("proj_v")] = json::linked(ESPHOME_PROJECT_VERSION);
 #else
   root[ESPHOME_F("proj_v")] = "unknown";
 #endif
 
   JsonObject kauf_ui = root[ESPHOME_F("kauf_ui")].to<JsonObject>();
-  kauf_ui[ESPHOME_F("display_name")] = product_ui.display_name;
-  kauf_ui[ESPHOME_F("product_url")] = product_ui.product_url;
-  kauf_ui[ESPHOME_F("update_url")] = product_ui.update_url;
-  kauf_ui[ESPHOME_F("ota_warning")] = product_ui.ota_warning;
+  kauf_ui[ESPHOME_F("display_name")] = json::linked(product_ui.display_name);
+  kauf_ui[ESPHOME_F("product_url")] = json::linked(product_ui.product_url);
+  kauf_ui[ESPHOME_F("update_url")] = json::linked(product_ui.update_url);
+  kauf_ui[ESPHOME_F("ota_warning")] = json::linked(product_ui.ota_warning);
 
   JsonArray aps = root[ESPHOME_F("aps")].to<JsonArray>();
   {

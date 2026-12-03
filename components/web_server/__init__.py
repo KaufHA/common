@@ -262,7 +262,6 @@ def _final_validate_sorting(config: ConfigType) -> None:
         _validate_no_sorting_component(
             CONF_SORTING_GROUP_ID, webserver_version, fv.full_config.get()
         )
-    return config # KAUF
 
 
 # KAUF: validation for featured entity

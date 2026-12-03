@@ -13,7 +13,6 @@
 #include <string>
 #include <algorithm>
 #ifdef USE_ESP8266
-#include <StreamString.h>
 #include "esphome/components/esp8266/core.h"  // KAUF: flash_is_4m()
 #endif
 
@@ -300,8 +299,8 @@ void WebServerOTAComponent::handleRequest(AsyncWebServerRequest *request) {
 #ifndef KAUF_SMALLER
   if (kauf_error != 0) {
     // create response
-    AsyncResponseStream *stream = request->beginResponseStream("text/html");
-    stream->addHeader("Access-Control-Allow-Origin", "*");
+    AsyncResponseStream *stream = request->beginResponseStream(ESPHOME_F("text/html"));
+    stream->addHeader(ESPHOME_F("Access-Control-Allow-Origin"), ESPHOME_F("*"));
     stream->print(ESPHOME_F("<!DOCTYPE html><html><head><meta charset=UTF-8><link rel=icon href=data:></head><body>"));
 
     stream->print(ESPHOME_F("Update Failed. -- "));
@@ -322,22 +321,29 @@ void WebServerOTAComponent::handleRequest(AsyncWebServerRequest *request) {
     stream->print(ESPHOME_F("</body></html>"));
     request->send(stream);
   }
-  else if (refused) {
+  else if (refused || this->ota_success_) {
     AsyncWebServerResponse *response;
-    response = request->beginResponse(200, "text/plain", "Update Failed! Another update is in progress, retry later.");
+#ifdef USE_ESP8266
+    static const char UPDATE_BUSY[] PROGMEM = "Update Failed! Another update is in progress, retry later.";
+    static const char KAUF_UPDATE_SUCCESS[] PROGMEM = "Firmware file uploaded successfully. The device will now process the firmware file and reboot itself. You can try to connect to the device over Wi-Fi immediately, but don't power cycle for at least five minutes if the device is not reachable.";
+    static const char CONNECTION_STR[] PROGMEM = "Connection";
+    static const char CLOSE_STR[] PROGMEM = "close";
+    const char *msg = refused ? UPDATE_BUSY : KAUF_UPDATE_SUCCESS;
+    response =
+        request->beginResponse(200, ESPHOME_F("text/plain"), reinterpret_cast<const uint8_t *>(msg), strlen_P(msg));
+    response->addHeader(CONNECTION_STR, CLOSE_STR);
+#else
+    const char *msg = refused ? "Update Failed! Another update is in progress, retry later."
+                              : "Firmware file uploaded successfully. The device will now process the firmware file and reboot itself. You can try to connect to the device over Wi-Fi immediately, but don't power cycle for at least five minutes if the device is not reachable.";
+    response = request->beginResponse(200, "text/plain", msg);
     response->addHeader("Connection", "close");
-    request->send(response);
-  }
-  else if (this->ota_success_) {
-    AsyncWebServerResponse *response;
-    response = request->beginResponse(200, "text/plain", "Firmware file uploaded successfully. The device will now process the firmware file and reboot itself. You can try to connect to the device over Wi-Fi immediately, but don't power cycle for at least five minutes if the device is not reachable.");
-    response->addHeader("Connection", "close");
+#endif
     request->send(response);
   } else {
 
     // create response
-    AsyncResponseStream *stream = request->beginResponseStream("text/html");
-    stream->addHeader("Access-Control-Allow-Origin", "*");
+    AsyncResponseStream *stream = request->beginResponseStream(ESPHOME_F("text/html"));
+    stream->addHeader(ESPHOME_F("Access-Control-Allow-Origin"), ESPHOME_F("*"));
     stream->print(ESPHOME_F("<!DOCTYPE html><html><head><meta charset=UTF-8><link rel=icon href=data:></head><body>"));
     stream->print(ESPHOME_F("Update Failed. This device is now restarting itself automatically, which could resolve the error in some cases.<br><br>"));
 
