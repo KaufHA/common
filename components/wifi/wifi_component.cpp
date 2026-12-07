@@ -707,30 +707,7 @@ void WiFiComponent::setup() {
   }
 #endif
 
-  if (this->enable_on_boot_) {
-#ifdef USE_ESP32
-    this->wifi_lazy_init_();
-#endif
-    this->start();
-  } else {
-    this->state_ = WIFI_COMPONENT_STATE_DISABLED;
-  }
-}
-
-void WiFiComponent::apply_radio_settings_() {
-  if (!std::isnan(this->output_power_) && !this->wifi_apply_output_power_(this->output_power_)) {
-    ESP_LOGV(TAG, "Setting Output Power Option failed");
-  }
-  if (!this->wifi_apply_power_save_()) {
-    ESP_LOGV(TAG, "Setting Power Save Option failed");
-  }
-}
-
-void WiFiComponent::start() {
-  ESP_LOGCONFIG(TAG, "Starting");
-  // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
-  this->set_last_connected_(App.get_loop_component_start_time());
-
+  // Here, not in start(): every wifi.enable() runs start(), and each make_preference() call allocates
   // KAUF: forced addr/hash support
   uint32_t hash = (this->forced_hash != 0) ? this->forced_hash
                                            : (this->has_sta() ? App.get_config_version_hash() : 88491487UL);
@@ -771,6 +748,30 @@ void WiFiComponent::start() {
   this->lease_cache_pref_ =
       global_preferences->make_preference<wifi::SavedWifiLeaseSettings>(hash + 2, lease_cache_in_flash);
 #endif
+
+  if (this->enable_on_boot_) {
+#ifdef USE_ESP32
+    this->wifi_lazy_init_();
+#endif
+    this->start();
+  } else {
+    this->state_ = WIFI_COMPONENT_STATE_DISABLED;
+  }
+}
+
+void WiFiComponent::apply_radio_settings_() {
+  if (!std::isnan(this->output_power_) && !this->wifi_apply_output_power_(this->output_power_)) {
+    ESP_LOGV(TAG, "Setting Output Power Option failed");
+  }
+  if (!this->wifi_apply_power_save_()) {
+    ESP_LOGV(TAG, "Setting Power Save Option failed");
+  }
+}
+
+void WiFiComponent::start() {
+  ESP_LOGCONFIG(TAG, "Starting");
+  // The loop's time, not millis(): a wifi.enable from a trigger in this pass must not stamp a time after now
+  this->set_last_connected_(App.get_loop_component_start_time());
 
   SavedWifiSettings save{};
   if (this->pref_.load(&save)) {
