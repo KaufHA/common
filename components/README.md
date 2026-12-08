@@ -117,13 +117,18 @@ The timecode field is not handled, and all received packets are presumed to not 
 
 ## KAUF_HLW8012
 
-The kauf_hlw8012 component is a rewritten alternative to the stock ESPHome hlw8012 component.  The kauf_hlw8012 component constantly switches back-and-forth between reading current and voltage as quickly as possible, and then publishes the most recent reading of both every update interval.
+The kauf_hlw8012 component is a drop-in alternative to ESPHome's stock [hlw8012](https://esphome.io/components/sensor/hlw8012/) component, for devices with an HLW8012, CSE7759, or BL0937 power-monitoring chip. It was written for KAUF plugs but works on any device with one of these chips. Compared to the stock component:
 
-The kauf_hlw8012 does not use a change_mode_every or initial_mode setting like the stock hlw8012 component, since our version always just switches back and forth as fast as possible.
+- **Power is averaged over the update interval.** Each Power report is calculated from the energy the chip measured since the last report, including the partial pulses at each end. A steady load gives a steady reading, and a load that cycles on and off within the interval (a heater, a fridge compressor, a blinking light) reads its true average instead of whatever it happened to be doing at that moment.
+- **Current is averaged too.** The chip measures current and voltage on the same pin, one at a time. The component measures voltage once at the start of each update interval and spends the rest of the interval on current. Voltage is reported as soon as it is measured; current is reported as the average over the interval.
+- **Optional early publish.** Big power changes can be reported within about a second instead of waiting for the next update interval (see below).
+- **A clean drop to 0.** When a load turns off, the chip stops sending pulses. The component reports a falling upper limit on the power while it waits, then 0 once no pulse has arrived for `timeout`. It never reports 0 before then, and a stray pulse every few seconds stays 0.
+- **An optional Average Power sensor** for energy tracking (see below).
+- **No `change_mode_every`, `initial_mode`, or `energy` options.** The component switches modes itself as described above. For energy, use [total_daily_energy](https://esphome.io/components/sensor/total_daily_energy/) with the Average Power sensor.
 
-Add the kauf_hlw8012 component to your project as follows:
+### Installation
 
-```
+```yaml
 external_components:
   - source:
       type: git
@@ -132,28 +137,86 @@ external_components:
     refresh: always
 ```
 
-The configuration for the kauf_hlw8012 component is the same as the stock hlw8012 component, except that the change_mode_every and initial_mode settings are invalid.  There is also no energy meter any more.  Please use the [total_daily_energy](https://esphome.io/components/sensor/total_daily_energy.html) component if you want to track energy usage with the kauf_hlw8012 component.
+### Configuration
 
-For example, the following would be a valid configuration to update the power, current, and voltage sensors every 60s:
+The pins, `model`, `current_resistor`, `voltage_divider`, sensors, and `update_interval` work the same as the stock hlw8012 component, so start from your device's existing stock config. If your device needs `inverted: true` on `sel_pin` with the stock component (or voltage and current come out swapped), it needs it here too. Calibration works the same way, either by setting `current_resistor`/`voltage_divider` or with `calibrate_linear`/`multiply` filters on each sensor.
 
-```
+```yaml
 sensor:
   - platform: kauf_hlw8012
-    sel_pin: 5
-    cf_pin: 14
-    cf1_pin: 13
+    id: hlw_main
+    sel_pin:
+      number: GPIO12
+      inverted: true
+    cf_pin: GPIO5
+    cf1_pin: GPIO14
     current:
-      name: "HLW8012 Current"
+      name: "Current"
     voltage:
-      name: "HLW8012 Voltage"
+      name: "Voltage"
     power:
-      name: "HLW8012 Power"
-    update_interval: 60s
+      name: "Power"
+      id: power_w
+    average_power:
+      id: power_avg
+    update_interval: 10s
+    early_publish_percent: 25
+    early_publish_absolute: 1.0
+
+  - platform: total_daily_energy
+    name: "Total Daily Energy"
+    power_id: power_avg
 ```
 
-Still to do:
-- Settings to update sensors before the update interval period is complete if values change by a fixed value or percentage.
-- Settings to average multiple readings for each sensor publication.
+Additional options:
+
+- **average_power** (*Optional*, [Sensor](https://esphome.io/components/sensor/)): The average power over each update interval, counted from whole pulses. It is reported once per update interval and is never early-published. It usually matches Power, but it counts every pulse exactly once across reports, which is what energy needs, so point `total_daily_energy` at this sensor instead of Power. It can be `internal: true` if you don't want it in Home Assistant. Give it the same calibration filters as Power.
+- **timeout** (*Optional*, Time): How long to wait for a pulse from the chip before reporting 0. Defaults to `3s`. The lowest power the component can report is about one pulse per `timeout`; raise it if your device reads 0 for small loads it should be measuring.
+- **early_publish_percent** (*Optional*, float): Report a power change early if it is larger than this percentage of the last reported power. Setting this or `early_publish_absolute` turns early publish on.
+- **early_publish_absolute** (*Optional*, float): Report a power change early only if it is at least this large. When both are set, a change must exceed the larger of the two thresholds, so this works as a floor that keeps small loads from chattering.
+- **early_publish_percent_min_power** (*Optional*, float): Only used when `early_publish_absolute` isn't set. Percentage changes are ignored while both the last reported power and the new power are below this. Defaults to `0.5`.
+- **debug** (*Optional*, boolean): Log every measurement and early-publish decision. Defaults to `false`; the logging isn't compiled in unless this is set.
+
+Early-publish thresholds are compared to the component's own readings, **before** sensor filters. If you calibrate with `current_resistor`/`voltage_divider`, those readings are in watts. If you calibrate with filters, set the thresholds in the unfiltered units; `debug: true` logs the unfiltered values.
+
+### Early publish
+
+Early publish is off unless `early_publish_percent` or `early_publish_absolute` is set. When it is on:
+
+- A change is reported only after several measurements in a row agree on it (3 measurements over at least 400 ms, by default), so a brief spike or dip is not reported. Changes are typically reported within 1 to 1.5 seconds.
+- At most one early report is sent per second.
+- An early report sends the most recent measurement rather than an average. So does the next regular report after it, so that the old load doesn't pull the average back toward the previous value.
+- After an early report, the next one waits until a full update interval passes without a change large enough to report. A load that keeps switching on and off then gets averages at the update interval instead of a report for every switch.
+- A load turning off is confirmed differently, since there are no pulses left to measure. Once no pulse has arrived for well over the recent pulse spacing, the power can be at most one pulse per time since the last pulse. After that has held for `confirm_time`, this upper limit is reported once, usually well under a second after the load turned off. Then 0 is reported as soon as `timeout` passes.
+
+Early publish can be turned on and off at runtime from a lambda, for example from a template switch:
+
+```yaml
+switch:
+  - platform: template
+    name: "Early Publish"
+    optimistic: true
+    restore_mode: RESTORE_DEFAULT_ON
+    on_turn_on:
+      - lambda: id(hlw_main).enable_early_publish();
+    on_turn_off:
+      - lambda: id(hlw_main).disable_early_publish();
+```
+
+With early publish off, Power, Current, and Average Power are reported only at the update interval.
+
+The following options tune early publish. The defaults are shown; most devices won't need them.
+
+```yaml
+    sample_interval: 200ms            # minimum length of one measurement
+    confirm_samples: 3                # measurements that must agree before an early report
+    confirm_time: 400ms               # minimum time those measurements must cover
+    confirm_tolerance: 15             # how closely (%) they must agree
+    early_publish_min_interval: 1s    # minimum time between reports
+    cf1_settle: 20ms                  # time ignored after switching between current and voltage
+```
+
+Lowering `confirm_samples`/`confirm_time` reports changes faster, but a brief spike or dip is more likely to get reported.
 
 ## ESP8266_PWM (Custom Behavior)
 
