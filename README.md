@@ -9,6 +9,8 @@ This repo contains common files generally usable by any KAUF product.
 
 Our products use ESPHome's HTTP API, documented here: https://esphome.io/web-api/index.html
 
+The device's web page can show you the request for any control: each control you use on the page shows its equivalent request under **Last API Call** in the Device Parameters table at the bottom of the page. For example, after toggling the plug's switch on the page, it shows `POST http://192.168.1.16/switch/kauf_plug/turn_on`. To send the same request yourself, put it in a curl command like the ones below.
+
 Some example curl commands to utilize the HTTP API are shown below.  You'll need to change the IP address to that of the device you are trying to control.  If you flash your own custom firmware and change the name, then the name will need to be changed accordingly as well.
 - Turn on plug:
   - `curl -X POST "http://192.168.1.16/switch/kauf_plug/turn_on"`
