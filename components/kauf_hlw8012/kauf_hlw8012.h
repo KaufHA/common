@@ -25,6 +25,7 @@ class Kauf_HLWSensorStore {
     uint32_t count;      // total rising edges accepted
     uint32_t last_rise;  // micros() of last accepted rising edge
     uint32_t now;        // micros() read after last_rise, so (now - last_rise) can never underflow
+    uint32_t next_rise;  // micros() of the first edge after the last mark; only valid once count has passed the mark
 #ifdef USE_KAUF_HLW8012_DEBUG
     uint32_t glitches;   // edges rejected as too close to the previous one
 #endif
@@ -32,12 +33,15 @@ class Kauf_HLWSensorStore {
 
   void setup(InternalGPIOPin *pin);
   static void gpio_intr(Kauf_HLWSensorStore *arg);
-  Snapshot snapshot();
+  // snapshot(true) also marks this point, so a later snapshot's next_rise says when the pulse in progress here ended
+  Snapshot snapshot(bool mark = false);
 
  protected:
   ISRInternalGPIOPin pin_;
   volatile uint32_t count_{0};
   volatile uint32_t last_rise_{0};
+  volatile uint32_t mark_count_{0};
+  volatile uint32_t next_rise_{0};
 #ifdef USE_KAUF_HLW8012_DEBUG
   volatile uint32_t glitches_{0};
 #endif
@@ -86,6 +90,8 @@ class Kauf_HLW8012Component final : public PollingComponent {
   void check_early_publish_();
   bool change_triggers_(float value) const;
   void clear_pending_() { this->pending_ = false; }
+  float window_pulses_(const Kauf_HLWSensorStore::Snapshot &s) const;
+  void start_window_();
 
   float hz_(uint32_t edges, uint32_t span_us) const {
     return span_us == 0 ? 0.0f : (float) edges * 1000000.0f / (float) span_us;
@@ -110,9 +116,24 @@ class Kauf_HLW8012Component final : public PollingComponent {
   // average_power: pulses counted between consecutive update() calls.  Never early-published, so
   // a consumer integrating it with the "right" method (total_daily_energy's default) gets exactly
   // pulse count x energy per pulse.  The N vs N+1 edge quantization this has is invisible there.
-  bool avg_ref_valid_{false};
   uint32_t avg_ref_count_{0};
   uint32_t avg_ref_us_{0};
+
+  // Power (regular publish): energy-based average over the publish window.  Whole CF pulses counted, plus the
+  // fraction of the pulse in progress at each end of the window (see window_pulses_()), so it doesn't step by a whole
+  // pulse at low loads and is right for a load that changes within the window.
+  uint32_t win_ref_count_{0};
+  uint32_t win_ref_rise_{0};    // the last edge before the window started
+  uint32_t win_ref_us_{0};      // when the window started
+  bool win_ref_valid_{false};   // a pulse was in progress at the start (there had been an edge, and power hadn't timed out)
+  // after an early publish, the next regular publish sends the latest readings too, not an average
+  bool instant_next_{false};
+
+  // hold: after an early publish, don't early publish again until a whole update interval goes by without a reading
+  // that would trigger one.  A load that keeps stepping up and down (a blinking light) then only gets regular
+  // publishes, which are averages, instead of an early publish for every step.  A timeout to 0 still goes out.
+  bool hold_{false};
+  uint32_t hold_quiet_start_ms_{0};
 
   float last_published_power_{0.0f};
   float last_sensed_power_{0.0f};
@@ -129,8 +150,15 @@ class Kauf_HLW8012Component final : public PollingComponent {
   uint32_t pw_checked_seq_{0};     // last sample seq looked at by early publish
   enum PowerState : uint8_t { PW_SAMPLE, PW_BOUND, PW_TIMEOUT } pw_state_{PW_TIMEOUT};
 
-  // current/voltage (CF1) sampling, same idea but per SEL mode
-  bool current_mode_{false};
+  // current/voltage (CF1) sampling, same idea but per SEL mode.  Voltage barely changes, so it gets one reading at
+  // the start of each update window (published as soon as it's taken), and CF1 stays on current for the rest of the
+  // window.  Back-to-back current samples add up to an average over nearly the whole window.
+  bool current_mode_{false};   // boot starts on voltage
+  bool voltage_due_{true};
+  uint32_t cf1_wait_start_us_{0};  // start of the current sample in progress, for the timeout
+  uint32_t cur_edges_{0};          // current pulses and time covered by current samples this window
+  uint32_t cur_span_us_{0};
+  uint32_t cur_period_us_{0};      // average current pulse period of the latest sample, for the falling bound
   uint32_t cf1_mode_start_us_{0};
   bool cf1_settled_{false};
   uint32_t cf1_settle_count_{0};
@@ -142,8 +170,6 @@ class Kauf_HLW8012Component final : public PollingComponent {
   bool pending_{false};
   bool pending_bound_{false};
   bool bound_published_{false};   // one falling-bound publish per quiet period; then wait for timeout
-  bool periodic_due_{false};       // update() deferred its publish for a pending candidate
-  uint32_t periodic_due_ms_{0};
   uint32_t pending_start_ms_{0};
   uint8_t pending_samples_{0};
   float pending_ref_{0.0f};

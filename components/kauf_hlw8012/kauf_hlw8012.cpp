@@ -12,10 +12,6 @@ ESPHOME_LOG_TAG(TAG, "kauf_hlw8012");
 // closer together than this is noise/ringing, not a real pulse.
 static const uint32_t MIN_EDGE_GAP_US = 150;
 
-// If early publish keeps getting deferred by an unconfirmed candidate, let the periodic update
-// publish anyway after this long so a noisy load can't starve publishing entirely.
-static const uint32_t MAX_DEFER_MS = 2000;
-
 #ifdef USE_KAUF_HLW8012_DEBUG
 static const uint32_t DIAG_INTERVAL_MS = 10000;
 #endif
@@ -34,6 +30,8 @@ void IRAM_ATTR Kauf_HLWSensorStore::gpio_intr(Kauf_HLWSensorStore *arg) {
     return;
   }
   arg->last_rise_ = now;
+  if (arg->count_ == arg->mark_count_)
+    arg->next_rise_ = now;
   arg->count_ = arg->count_ + 1;
 }
 
@@ -44,15 +42,18 @@ void Kauf_HLWSensorStore::setup(InternalGPIOPin *pin) {
   pin->attach_interrupt(&Kauf_HLWSensorStore::gpio_intr, this, gpio::INTERRUPT_RISING_EDGE);
 }
 
-Kauf_HLWSensorStore::Snapshot Kauf_HLWSensorStore::snapshot() {
+Kauf_HLWSensorStore::Snapshot Kauf_HLWSensorStore::snapshot(bool mark) {
   Snapshot s;
   InterruptLock lock;
   s.count = this->count_;
   s.last_rise = this->last_rise_;
+  s.next_rise = this->next_rise_;
 #ifdef USE_KAUF_HLW8012_DEBUG
   s.glitches = this->glitches_;
 #endif
   s.now = micros();
+  if (mark)
+    this->mark_count_ = s.count;
   return s;
 }
 
@@ -71,6 +72,10 @@ void Kauf_HLW8012Component::setup() {
   this->cf1_mode_start_us_ = micros();
   this->cf_store_.setup(this->cf_pin_);
   this->cf1_store_.setup(this->cf1_pin_);
+  // the first Average Power interval starts here (the Power window starts at the first update(), see there)
+  const auto s = this->cf_store_.snapshot();
+  this->avg_ref_count_ = s.count;
+  this->avg_ref_us_ = s.now;
 
   // Initialize multipliers
   if (this->sensor_model_ == HLW8012_SENSOR_MODEL_BL0937) {
@@ -122,12 +127,6 @@ void Kauf_HLW8012Component::loop() {
   this->loop_power_();
   this->check_early_publish_();
 
-  // a periodic publish that update() held back for a pending candidate goes out as soon as the
-  // candidate resolves (confirmed publishes clear this), or after MAX_DEFER_MS regardless.
-  if (this->periodic_due_ && (!this->pending_ || (millis() - this->periodic_due_ms_) >= MAX_DEFER_MS)) {
-    this->actually_publish(nullptr);
-  }
-
 #ifdef USE_KAUF_HLW8012_DEBUG
   if ((millis() - this->last_diag_ms_) > DIAG_INTERVAL_MS) {
     this->last_diag_ms_ = millis();
@@ -172,12 +171,14 @@ void Kauf_HLW8012Component::loop_power_() {
     if (this->pw_state_ != PW_TIMEOUT) {
       this->pw_state_ = PW_TIMEOUT;
       this->last_sensed_power_ = 0.0f;
-      this->pw_ref_valid_ = false;
-      this->pw_ref_count_ = s.count;
 #ifdef USE_KAUF_HLW8012_DEBUG
       ESP_LOGD(TAG, "P timeout (%u ms since last edge)", (unsigned) (elapsed / 1000));
 #endif
     }
+    // A sample can't span a gap longer than the timeout.  This also drops a reference taken from an edge seen while
+    // already timed out, so a lone pulse every few seconds stays 0 instead of turning into a sample.
+    this->pw_ref_valid_ = false;
+    this->pw_ref_count_ = s.count;
 
   // Going quiet for well over the recent period means power has dropped.  Since an edge hasn't
   // arrived in `elapsed`, power can be at most one pulse per `elapsed`.  Use that as a falling bound.
@@ -198,6 +199,12 @@ void Kauf_HLW8012Component::loop_power_() {
 }
 
 void Kauf_HLW8012Component::loop_cf1_() {
+  // a new update window wants its voltage reading.  An unfinished current sample is just left out of the average.
+  if (this->voltage_due_ && this->current_mode_) {
+    this->change_mode();
+    return;
+  }
+
   const auto s = this->cf1_store_.snapshot();
   const uint32_t in_mode = s.now - this->cf1_mode_start_us_;
 
@@ -207,6 +214,7 @@ void Kauf_HLW8012Component::loop_cf1_() {
     this->cf1_settled_ = true;
     this->cf1_settle_count_ = s.count;
     this->cf1_ref_valid_ = false;
+    this->cf1_wait_start_us_ = s.now;
   }
 
   if (!this->cf1_ref_valid_) {
@@ -214,32 +222,65 @@ void Kauf_HLW8012Component::loop_cf1_() {
       this->cf1_ref_valid_ = true;
       this->cf1_ref_count_ = s.count;
       this->cf1_ref_rise_ = s.last_rise;
+      this->cf1_wait_start_us_ = s.last_rise;
     }
   } else if (s.count != this->cf1_ref_count_ && (s.last_rise - this->cf1_ref_rise_) >= this->sample_interval_us_) {
-    const float hz = this->hz_(s.count - this->cf1_ref_count_, s.last_rise - this->cf1_ref_rise_);
+    const uint32_t edges = s.count - this->cf1_ref_count_;
+    const uint32_t span = s.last_rise - this->cf1_ref_rise_;
+    const float hz = this->hz_(edges, span);
     if (this->current_mode_) {
+      // stay on current: this sample's end is the next one's start
       this->last_sensed_current_ = hz * this->current_multiplier_;
+      this->cur_period_us_ = span / edges;
+      this->cur_edges_ += edges;
+      this->cur_span_us_ += span;
+      this->cf1_ref_count_ = s.count;
+      this->cf1_ref_rise_ = s.last_rise;
+      this->cf1_wait_start_us_ = s.last_rise;
+#ifdef USE_KAUF_HLW8012_DEBUG
+      ESP_LOGD(TAG, "I sample %.3f raw", this->last_sensed_current_);
+#endif
     } else {
       this->last_sensed_voltage_ = hz * this->voltage_multiplier_;
-    }
 #ifdef USE_KAUF_HLW8012_DEBUG
-    ESP_LOGD(TAG, "%s sample %.3f raw", this->current_mode_ ? "I" : "V",
-             this->current_mode_ ? this->last_sensed_current_ : this->last_sensed_voltage_);
+      ESP_LOGD(TAG, "V sample %.3f raw", this->last_sensed_voltage_);
 #endif
-    this->change_mode();
+      PUBLISH_STATE(this->voltage_sensor_, this->last_sensed_voltage_);
+      this->voltage_due_ = false;
+      this->change_mode();
+    }
     return;
   }
 
-  // didn't get a full sample in time: treat as zero
-  if (in_mode > this->timeout_us_) {
-    if (this->current_mode_) {
-      this->last_sensed_current_ = 0.0f;
-    } else {
-      this->last_sensed_voltage_ = 0.0f;
+  if (this->current_mode_) {
+    // Going quiet for well over the recent period means current has dropped, same as power: with no edge in
+    // `quiet`, current is at most one pulse per `quiet`.  Keeps an early "falling" publish from carrying the old
+    // current until the timeout.
+    const uint32_t quiet = this->cf1_ref_valid_ ? (s.now - s.last_rise) : (s.now - this->cf1_wait_start_us_);
+    if (this->cur_period_us_ != 0 && quiet > 2 * this->cur_period_us_ && quiet > this->sample_interval_us_) {
+      const float bound = this->hz_(1, quiet) * this->current_multiplier_;
+      if (bound < this->last_sensed_current_) this->last_sensed_current_ = bound;
     }
+
+    // no current sample for the full timeout: current is 0, and that time counts as 0 in the average
+    if ((s.now - this->cf1_wait_start_us_) > this->timeout_us_) {
+      this->last_sensed_current_ = 0.0f;
+      this->cur_span_us_ += s.now - this->cf1_wait_start_us_;
+      this->cf1_ref_valid_ = false;
+      this->cf1_settle_count_ = s.count;
+      this->cf1_wait_start_us_ = s.now;
 #ifdef USE_KAUF_HLW8012_DEBUG
-    ESP_LOGD(TAG, "%s timeout", this->current_mode_ ? "I" : "V");
+      ESP_LOGD(TAG, "I timeout");
 #endif
+    }
+  } else if (in_mode > this->timeout_us_) {
+    // didn't get a voltage sample in time: treat as zero
+    this->last_sensed_voltage_ = 0.0f;
+#ifdef USE_KAUF_HLW8012_DEBUG
+    ESP_LOGD(TAG, "V timeout");
+#endif
+    PUBLISH_STATE(this->voltage_sensor_, 0.0f);
+    this->voltage_due_ = false;
     this->change_mode();
   }
 }
@@ -259,10 +300,10 @@ bool Kauf_HLW8012Component::change_triggers_(float value) const {
   float threshold = 0.0f;
 
   if (this->do_early_publish_percent_) {
-    // without an absolute floor, keep the old minimum power gate so tiny loads don't chatter
-    if (!this->do_early_publish_absolute_ && this->power_sensor_->state < this->early_publish_percent_min_power_) {
+    // without an absolute floor, keep tiny loads from chattering.  Either side counts, so turning a load on from 0
+    // still triggers.  (Raw values, like the absolute threshold; the published state has the scale filter applied.)
+    if (!this->do_early_publish_absolute_ && std::max(last, value) < this->early_publish_percent_min_power_)
       return false;
-    }
     threshold = last * this->early_publish_percent_;
   }
   if (this->do_early_publish_absolute_) threshold = std::max(threshold, this->early_publish_absolute_);
@@ -280,8 +321,30 @@ void Kauf_HLW8012Component::check_early_publish_() {
   }
 
   const float v = this->last_sensed_power_;
+  const uint32_t now = millis();
+  // a timeout to 0 always counts, however small the value it drops from: after a regular publish of the falling
+  // bound, that can be under the early publish threshold, and the 0 would wait for the next regular publish
+  const bool triggers = (this->pw_state_ == PW_TIMEOUT && this->last_published_power_ != 0.0f) ||
+                        this->change_triggers_(v);
 
-  if (!this->change_triggers_(v)) {
+  // after an early publish, hold off on more until the readings stay put for a whole update interval.  A timeout
+  // to 0 is a real state change and always goes out.
+  if (this->hold_) {
+    if (triggers) {
+      this->hold_quiet_start_ms_ = now;
+      // the load moved again after the early publish, so an instant reading at the next regular publish could land
+      // anywhere; send the average instead.  (A timeout 0 publishes below and sets instant again.)
+      this->instant_next_ = false;
+    } else if ((now - this->hold_quiet_start_ms_) >= this->get_update_interval()) {
+      this->hold_ = false;
+    }
+    if (this->hold_ && !(triggers && this->pw_state_ == PW_TIMEOUT)) {
+      this->clear_pending_();
+      return;
+    }
+  }
+
+  if (!triggers) {
     if (this->pending_ && (new_sample || this->pw_state_ != PW_SAMPLE)) {
 #ifdef USE_KAUF_HLW8012_DEBUG
       this->rejected_candidates_++;
@@ -292,8 +355,6 @@ void Kauf_HLW8012Component::check_early_publish_() {
     }
     return;
   }
-
-  const uint32_t now = millis();
 
   // minimum gap between publishes.  A candidate that is ready inside the gap waits; it isn't dropped.
   const bool gap_ok = (now - this->last_publish_ms_) >= this->min_interval_ms_;
@@ -368,61 +429,114 @@ void Kauf_HLW8012Component::check_early_publish_() {
 
 void Kauf_HLW8012Component::update() {
 
-  // interval-average power, published every update regardless of early publish or deferral
+  // interval-average power, published every update regardless of early publish
   if (this->average_power_sensor_ != nullptr) {
     const auto s = this->cf_store_.snapshot();
-    if (this->avg_ref_valid_) {
-      const float avg = this->hz_(s.count - this->avg_ref_count_, s.now - this->avg_ref_us_) * this->power_multiplier_;
-      this->average_power_sensor_->publish_state(avg);
-    }
-    this->avg_ref_valid_ = true;
+    const float avg = this->hz_(s.count - this->avg_ref_count_, s.now - this->avg_ref_us_) * this->power_multiplier_;
+    this->average_power_sensor_->publish_state(avg);
     this->avg_ref_count_ = s.count;
     this->avg_ref_us_ = s.now;
   }
 
   // ESPHome runs the first update() at a random 0..interval/2 offset after boot, often before any
-  // pulses have been measured.  Skip it so a reboot doesn't publish a bogus 0 W / 0 A / 0 V.
-  // A better way to do this would be to hold off publishing until there is a real measurement (a
-  // power sample or a genuine timeout, plus one current and one voltage reading) instead of
-  // skipping the first call, which also throws away the first update when it happens to land late.
+  // pulses have been measured.  Skip it so a reboot doesn't publish a bogus 0 W / 0 A, and start the
+  // first averaging window here.
   if (this->nth_value_ == 0) {
     this->nth_value_++;
-    return;
-  }
-
-  // let an in-progress early publish confirmation finish rather than publishing a value that is
-  // about to be either confirmed or thrown out.  This only delays the periodic publish (loop()
-  // sends it once the candidate resolves, at most MAX_DEFER_MS later); it never skips one.
-  if (this->enable_early_publish_ && this->pending_) {
-#ifdef USE_KAUF_HLW8012_DEBUG
-    ESP_LOGD(TAG, "periodic publish deferred, candidate pending");
-#endif
-    if (!this->periodic_due_) this->periodic_due_ms_ = millis();
-    this->periodic_due_ = true;
+    this->start_window_();
     return;
   }
 
   this->actually_publish(nullptr);
 }
 
-void Kauf_HLW8012Component::actually_publish(const char *reason) {
+// Pulses in the Power window: whole pulses, plus how far the pulse in progress at the end had gotten, minus how far
+// the one in progress at the start had.
+//  - End: time since the last edge over the pulse's length, taken as the latest sample's average period, or the time
+//    since the last edge once that's longer (if the load dropped, the next edge is late, and this caps the fraction
+//    at 1).  0 when there's no sample yet or power has timed out.
+//  - Start: worked out now, not when the window started, since by now more is known.  If that pulse has finished, its
+//    length is known exactly.  If it's still in progress, it's the same pulse as at the end, so it uses the same
+//    length, and the window reads at most one pulse per time since the last edge.
+// So a window doesn't inherit the previous window's guess: after a load drops, the window that ends on a guess can
+// still read high, but the next one reads right instead of making up for it.
+float Kauf_HLW8012Component::window_pulses_(const Kauf_HLWSensorStore::Snapshot &s) const {
+  float length = 0.0f;
+  if (this->pw_state_ != PW_TIMEOUT && this->pw_avg_period_us_ != 0)
+    length = std::max((float) this->pw_avg_period_us_, (float) (s.now - s.last_rise));
+  const float end = length > 0.0f ? (float) (s.now - s.last_rise) / length : 0.0f;
 
-  // if power has fully timed out, report zero current too so the three values are consistent.
-  if (this->pw_state_ == PW_TIMEOUT) this->last_sensed_current_ = 0.0f;
+  float start = 0.0f;
+  if (this->win_ref_valid_) {
+    if (s.count != this->win_ref_count_)
+      start = (float) (this->win_ref_us_ - this->win_ref_rise_) / (float) (s.next_rise - this->win_ref_rise_);
+    else if (length > 0.0f)
+      start = (float) (this->win_ref_us_ - this->win_ref_rise_) / length;
+  }
+  return (float) (s.count - this->win_ref_count_) + end - std::min(start, 1.0f);
+}
+
+void Kauf_HLW8012Component::start_window_() {
+  const auto s = this->cf_store_.snapshot(true);
+  this->win_ref_count_ = s.count;
+  this->win_ref_rise_ = s.last_rise;
+  this->win_ref_us_ = s.now;
+  this->win_ref_valid_ = s.count != 0 && this->pw_state_ != PW_TIMEOUT;
+  this->cur_edges_ = 0;
+  this->cur_span_us_ = 0;
+}
+
+// reason == nullptr: regular publish (averages, unless right after an early publish).  Otherwise an early publish
+// of the latest readings.  Voltage isn't published here; it goes out when it's measured (see loop_cf1_).
+void Kauf_HLW8012Component::actually_publish(const char *reason) {
+  float power = this->last_sensed_power_;
+  float current = this->last_sensed_current_;
 
   if (reason != nullptr) {
-    ESP_LOGD(TAG, "Pub early (%s): %.2f -> %.2f raw", reason, this->last_published_power_, this->last_sensed_power_);
+    ESP_LOGD(TAG, "Pub early (%s): %.2f -> %.2f raw", reason, this->last_published_power_, power);
+    // start the hold.  Not after a timeout, so a load turned back on is reported right away.
+    this->hold_ = (this->pw_state_ != PW_TIMEOUT);
+    this->hold_quiet_start_ms_ = millis();
+  } else if (!this->instant_next_) {
+    // energy-based power over the window
+    const auto s = this->cf_store_.snapshot();
+    if (this->pw_state_ == PW_BOUND) {
+      // pulses have stopped but the timeout hasn't passed: report the bound, and the latest current, as initialized
+      // above.  A window with no pulses yet would average to 0 before the timeout says so, and one that still includes
+      // the old load would read high.  (Energy keeps its own pulse count, unaffected.)
+    } else if (this->pw_state_ == PW_TIMEOUT) {
+      power = 0.0f;
+    } else if (s.now != this->win_ref_us_) {
+      const float pulses = this->window_pulses_(s);
+      power = this->hz_(1, s.now - this->win_ref_us_) * std::max(pulses, 0.0f) * this->power_multiplier_;
+#ifdef USE_KAUF_HLW8012_DEBUG
+      ESP_LOGD(TAG, "P window %.2f pulses / %u ms = %.2f raw (latest sample %.2f)", pulses,
+               (unsigned) ((s.now - this->win_ref_us_) / 1000), power, this->last_sensed_power_);
+#endif
+    }
+    if (this->cur_span_us_ != 0 && this->pw_state_ != PW_BOUND)
+      current = this->hz_(this->cur_edges_, this->cur_span_us_) * this->current_multiplier_;
   }
 
-  PUBLISH_STATE(this->power_sensor_, this->last_sensed_power_);
-  PUBLISH_STATE(this->current_sensor_, this->last_sensed_current_);
-  PUBLISH_STATE(this->voltage_sensor_, this->last_sensed_voltage_);
+  // if power has fully timed out, report zero current too so the values are consistent.
+  if (this->pw_state_ == PW_TIMEOUT) current = 0.0f;
 
-  this->last_published_power_ = this->last_sensed_power_;
+  PUBLISH_STATE(this->power_sensor_, power);
+  PUBLISH_STATE(this->current_sensor_, current);
+
+  this->last_published_power_ = power;
   this->last_publish_ms_ = millis();
   this->bound_published_ = (this->pw_state_ == PW_BOUND);
-  this->clear_pending_();
-  this->periodic_due_ = false;
+  this->start_window_();
+  if (reason != nullptr) {
+    this->clear_pending_();
+    this->instant_next_ = true;
+  } else {
+    // a pending early publish candidate carries on: the regular publish doesn't wait for it, and if it confirms it
+    // still goes out early.  If the new published value has caught up with it, the next reading drops it.
+    this->instant_next_ = false;
+    this->voltage_due_ = true;  // a new window: take its voltage reading
+  }
 }
 
 void Kauf_HLW8012Component::change_mode() {
