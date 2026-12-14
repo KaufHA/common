@@ -34,7 +34,6 @@ class TotalDailyEnergy final : public sensor::Sensor, public Component {
   // KAUF: new stuff for manual zeroing
   void zero_total_energy();
   bool manual_control = false;
-  bool manual_zero = false;
 
  protected:
   void process_new_state_(float state);

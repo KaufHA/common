@@ -1,0 +1,18 @@
+__init__.py
+  - sets __path__ to fall back to the stock template package, so the submodules we don't override (switch, sensor, etc.) still import
+
+number/__init__.py
+  - adds forced_hash and forced_addr options
+
+number/template_number.h
+  - raises setup priority to HARDWARE + 1 so config entities get set up first
+  - adds declarations for forced_addr and forced_hash
+
+number/template_number.cpp
+  - implements forced_addr and forced_hash in preferences setup
+
+select/__init__.py
+  - adds forced_hash and forced_addr options
+
+select/template_select.h
+  - adds forced_addr and forced_hash to BaseTemplateSelect and implements them in preferences setup

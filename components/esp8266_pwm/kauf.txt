@@ -1,0 +1,16 @@
+output.py
+  - changes default frequency 1000 Hz -> 250 Hz
+  - adds quantize option (none/up/down): how the duty cycle rounds to a PWM tick
+  - adds servo option; sets KAUF_ESP8266_PWM_SERVO_COMPAT
+  - adds align_pin, phase_offset, adapt_delay options; align_pin sets KAUF_ESP8266_PHASE_LOCKED_PWM
+  - validates that the align_pin output has the same frequency
+
+esp8266_pwm.h
+  - changes default frequency 1000 Hz -> 250 Hz
+  - adds QuantizeMode and the members and setters for quantize, align pin and phase
+
+esp8266_pwm.cpp
+  - rounds the duty cycle per the quantize mode
+  - the upstream servo pulse workaround only runs with servo: true (KAUF_ESP8266_PWM_SERVO_COMPAT)
+  - with align_pin (KAUF_ESP8266_PHASE_LOCKED_PWM): enables the phase-locked waveform generator, and when the output turns on starts it phase-offset from the align pin's output
+  - with align_pin and no fixed phase_offset: loop() learns the phase offset from the CW/WW duty ratio once it holds steady for adapt_delay

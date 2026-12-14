@@ -10,6 +10,7 @@ from esphome.types import ConfigType
 
 DOMAIN = "template"
 
+# KAUF: only number/ and select/ are overridden; fall back to the stock package for the other submodules
 # Stock ESPHome template component path
 _esphome_root = Path(esphome.__file__).parent
 _stock_template_path = str(_esphome_root / "components" / "template")

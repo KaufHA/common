@@ -1,0 +1,11 @@
+sensor.py
+  - adds forced_hash and forced_addr options
+
+total_daily_energy.h
+  - adds declarations for forced_addr and forced_hash
+  - adds zero_total_energy() and manual_control for zeroing the total manually
+
+total_daily_energy.cpp
+  - implements forced_addr and forced_hash in preferences setup
+  - adds zero_total_energy(), which zeroes and saves the total and switches to manual control
+  - with manual_control, skips the automatic midnight reset
