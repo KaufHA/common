@@ -2734,7 +2734,7 @@ void WebServer::handle_state_request(AsyncWebServerRequest *request) {
   if (wrap_entities) {
     stream->print(ESPHOME_F("{\"entities\":["));
   } else {
-    stream->print('[');
+    stream->print("[");
   }
 
   bool wrote_entity = false;
@@ -2746,19 +2746,19 @@ void WebServer::handle_state_request(AsyncWebServerRequest *request) {
 
   using JsonGenerator = void (*)(WebServer *, void *, json::JsonBuilder &);
 
-  auto write_json = [&](EntityBase *obj, JsonGenerator generator) {
+  auto write_json = [&](auto *obj, JsonGenerator generator) {
     if (!this->include_internal_ && obj->is_internal())
       return;
     json::JsonBuilder builder;
     generator(this, obj, builder);
     auto json = builder.serialize();
     if (wrote_entity)
-      stream->print(',');
+      stream->print(",");
     stream->print(json.c_str());
     wrote_entity = true;
   };
 
-  auto try_write_featured = [&](EntityBase *obj, JsonGenerator generator) -> bool {
+  auto try_write_featured = [&](auto *obj, JsonGenerator generator) -> bool {
     if (featured_entity != nullptr || featured_name.empty() || !obj->name_equals(featured_ref))
       return false;
     if (!this->include_internal_ && obj->is_internal())
@@ -2767,7 +2767,7 @@ void WebServer::handle_state_request(AsyncWebServerRequest *request) {
     generator(this, obj, builder);
     auto json = builder.serialize();
     if (wrote_entity)
-      stream->print(',');
+      stream->print(",");
     stream->print(json.c_str());
     wrote_entity = true;
     featured_entity = obj;
@@ -3124,7 +3124,7 @@ void WebServer::handle_state_request(AsyncWebServerRequest *request) {
   if (wrap_entities) {
     stream->print(ESPHOME_F("]}"));
   } else {
-    stream->print(']');
+    stream->print("]");
   }
   request->send(stream);
 }
