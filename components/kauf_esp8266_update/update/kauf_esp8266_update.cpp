@@ -171,7 +171,10 @@ defer:
   // Lambda captures only 2 pointers (8 bytes) — fits in std::function SBO on supported toolchains.
   this_update->defer([this_update, result]() {
     if (result->error_str != nullptr) {
-      this_update->status_set_error(result->error_str);
+      // Log only, no status_set_error(): the plugs and switches blink their status LED for any
+      // component error, and a device that can't reach the manifest (internet blocked, site down)
+      // would blink until the next successful check, up to update_interval later.
+      ESP_LOGW(TAG, "Update check failed: %s", LOG_STR_ARG(result->error_str));
       delete result;
       if (this_update->get_update_interval() >= MIN_INTERVAL_FOR_RETRY_MS &&
           this_update->retry_count_ < MAX_RETRIES) {
@@ -226,7 +229,6 @@ defer:
     this_update->state_ = new_state;
     delete result;  // Safe: moved-from state is valid for destruction
 
-    this_update->status_clear_error();
     this_update->publish_state();
 
     if (trigger_update_available) {
