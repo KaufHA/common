@@ -4,6 +4,7 @@
 #include "esphome/core/defines.h"
 #include "esphome/core/hal.h"
 #include <Arduino.h>
+// KAUF: spi_flash.h and flash_is_4m() below; see core.h
 extern "C" {
 #include "spi_flash.h"
 }
