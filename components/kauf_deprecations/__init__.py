@@ -18,6 +18,8 @@ YAML_FILE_TRIGGER_PLF10_PLUS    = "__KAUF_PLF10_PLUS_LEGACY_YAML__"
 YAML_FILE_TRIGGER_PLF12_PLUS    = "__KAUF_PLF12_PLUS_LEGACY_YAML__"
 YAML_FILE_TRIGGER_PLF10_MINIMAL = "__KAUF_PLF10_MINIMAL_LEGACY_YAML__"
 YAML_FILE_TRIGGER_PLF12_MINIMAL = "__KAUF_PLF12_MINIMAL_LEGACY_YAML__"
+YAML_FILE_TRIGGER_PLF10_LITE    = "__KAUF_PLF10_LITE_LEGACY_YAML__"
+YAML_FILE_TRIGGER_PLF12_LITE    = "__KAUF_PLF12_LITE_LEGACY_YAML__"
 
 CONF_DISABLE_WEBSERVER = "disable_webserver"
 CONF_LIGHT_RESTORE_MODE = "light_restore_mode"
@@ -45,6 +47,7 @@ def _any_value(value):
 #   RGBS_* (switches):     added 2026-03-10, switch to cv.Invalid after 2027-03-10, delete branches after 2028-03-10.
 #   PLF10*/PLF12* (plugs): added 2026-09-21, switch to cv.Invalid after 2027-09-21. No delete date set; plan is
 #     to keep these as permanent errors and archive the PLF10/PLF12 repos on GitHub instead of removing the branches.
+#     PLF10_LITE/PLF12_LITE added 2026-12-21; same plan.
 def _validate_yaml_file(value):
     if value == YAML_FILE_TRIGGER_RGBS_1M:
         LOGGER.warning(
@@ -268,6 +271,52 @@ def _validate_yaml_file(value):
             "substitutions:\n"
             "  component_family: stock\n"
             "  profile: minimal\n"
+            "  target: plf12\n"
+            "\n"
+            "packages:\n"
+            "  Kauf.PLF12: github://KaufHA/kauf-plugs/packages/kauf-plug.yaml\n"
+            "\n"
+            "See: https://github.com/KaufHA/kauf-plugs#profile-options\n"
+            "============================================================"
+        )
+    elif value == YAML_FILE_TRIGGER_PLF10_LITE:
+        LOGGER.warning(
+            "\n"
+            "============================================================\n"
+            "PLF10/config/kauf-plug-lite.yaml is deprecated. Please\n"
+            "migrate by updating your yaml file:\n"
+            "\n"
+            "---- CHANGE THIS: ----\n"
+            "packages:\n"
+            "  Kauf.PLF10: github://KaufHA/PLF10/config/kauf-plug-lite.yaml\n"
+            "\n"
+            "---- TO THIS: ----\n"
+            "substitutions:\n"
+            "  component_family: stock\n"
+            "  profile: lite\n"
+            "  target: plf10\n"
+            "\n"
+            "packages:\n"
+            "  Kauf.PLF10: github://KaufHA/kauf-plugs/packages/kauf-plug.yaml\n"
+            "\n"
+            "See: https://github.com/KaufHA/kauf-plugs#profile-options\n"
+            "============================================================"
+        )
+    elif value == YAML_FILE_TRIGGER_PLF12_LITE:
+        LOGGER.warning(
+            "\n"
+            "============================================================\n"
+            "PLF12/config/kauf-plf12-lite.yaml is deprecated. Please\n"
+            "migrate by updating your yaml file:\n"
+            "\n"
+            "---- CHANGE THIS: ----\n"
+            "packages:\n"
+            "  Kauf.PLF12: github://KaufHA/PLF12/config/kauf-plf12-lite.yaml\n"
+            "\n"
+            "---- TO THIS: ----\n"
+            "substitutions:\n"
+            "  component_family: stock\n"
+            "  profile: lite\n"
             "  target: plf12\n"
             "\n"
             "packages:\n"
