@@ -18,15 +18,13 @@
 #include "esphome/components/socket/socket.h"
 #endif
 
-#include <map>
 #include <memory>
-#include <set>
 #include <vector>
 
 namespace esphome {
 namespace ddp {
 
-class DDPLightEffectBase;
+class DDPLightTarget;
 
 class DDPComponent : public esphome::Component {
  public:
@@ -37,8 +35,7 @@ class DDPComponent : public esphome::Component {
   void loop() override;
   float get_setup_priority() const override { return setup_priority::AFTER_WIFI; }
 
-  void add_effect(DDPLightEffectBase *light_effect);
-  void remove_effect(DDPLightEffectBase *light_effect);
+  void add_target(DDPLightTarget *target);
   void set_stats_interval(uint32_t interval_ms) {
     this->stats_interval_ms_ = interval_ms;
     this->stats_last_ms_ = 0;
@@ -46,16 +43,17 @@ class DDPComponent : public esphome::Component {
   }
 
  protected:
-
 #ifdef USE_ESP32
   std::unique_ptr<socket::Socket> socket_;
 #else
   std::unique_ptr<WiFiUDP> udp_;
 #endif
 
-  std::set<DDPLightEffectBase *> light_effects_;
+  std::vector<DDPLightTarget *> targets_;
 
+  void start_udp_();
   bool process_(const uint8_t *payload, uint16_t size);
+  void check_timeouts_();
   void note_packet_(const char *source, uint16_t size);
 
   uint32_t stats_interval_ms_{0};

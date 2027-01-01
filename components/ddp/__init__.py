@@ -1,14 +1,11 @@
 import esphome.codegen as cg
 from esphome.config_helpers import filter_source_files_from_platform
 import esphome.config_validation as cv
-from esphome.components import binary_sensor
-from esphome.components.light.types import AddressableLightEffect, LightEffect
-from esphome.components.light.effects import (
-    register_addressable_effect,
-    register_rgb_effect,
-)
+from esphome.components import binary_sensor, light, switch
+from esphome.components.light.types import AddressableLightState, LightState
 from esphome.const import (
     CONF_ID,
+    CONF_LIGHT_ID,
     CONF_NAME,
     PLATFORM_BK72XX,
     PLATFORM_ESP32,
@@ -21,14 +18,35 @@ from esphome.core import CORE
 
 
 def AUTO_LOAD() -> list[str]:
-    auto_load = ["binary_sensor"]
+    auto_load = ["binary_sensor", "switch"]
     if CORE.is_esp32:
         auto_load.append("socket")
     return auto_load
 
 
-DEPENDENCIES = ["network"]
+DEPENDENCIES = ["network", "light"]
 DOMAIN = "ddp"
+
+ddp_ns = cg.esphome_ns.namespace("ddp")
+DDPComponent = ddp_ns.class_("DDPComponent", cg.Component)
+DDPLightTarget = ddp_ns.class_("DDPLightTarget")
+DDPEnabledSwitch = ddp_ns.class_("DDPEnabledSwitch", switch.Switch, cg.Component)
+
+DDP_SCALING = {
+    "PIXEL": ddp_ns.DDP_SCALE_PIXEL,
+    "STRIP": ddp_ns.DDP_SCALE_STRIP,
+    "PACKET": ddp_ns.DDP_SCALE_PACKET,
+    "MULTIPLY": ddp_ns.DDP_SCALE_MULTIPLY,
+    "NONE": ddp_ns.DDP_NO_SCALING,
+}
+
+CONF_LIGHTS = "lights"
+CONF_DDP_TIMEOUT = "timeout"
+CONF_DDP_DIS_GAMMA = "disable_gamma"
+CONF_DDP_SCALING = "brightness_scaling"
+CONF_ACTIVE_SENSOR = "active_sensor"
+CONF_ENABLED_SWITCH = "enabled_switch"
+CONF_STATS_INTERVAL = "stats_interval"
 
 
 def _consume_ddp_sockets(config):
@@ -39,38 +57,47 @@ def _consume_ddp_sockets(config):
     return config
 
 
-def _normalize_active_sensor(config):
-    active_sensor = config.get(CONF_ACTIVE_SENSOR, False)
-    if active_sensor is False:
-        return config
-    if active_sensor is True:
-        active_sensor = {}
-    if CONF_NAME not in active_sensor:
-        active_sensor = {**active_sensor, CONF_NAME: f"{config[CONF_NAME]} Active"}
-    active_sensor = binary_sensor.binary_sensor_schema(binary_sensor.BinarySensor)(active_sensor)
-    config[CONF_ACTIVE_SENSOR] = active_sensor
-    return config
+def _normalize_active_sensor(value):
+    if value is False:
+        return False
+    if value is True:
+        value = {}
+    if CONF_NAME not in value:
+        value = {**value, CONF_NAME: "DDP Active"}
+    return binary_sensor.binary_sensor_schema(binary_sensor.BinarySensor)(value)
 
-ddp_ns = cg.esphome_ns.namespace("ddp")
-DDPLightEffect = ddp_ns.class_("DDPLightEffect", LightEffect)
-DDPAddressableLightEffect = ddp_ns.class_(
-    "DDPAddressableLightEffect", AddressableLightEffect
+
+def _normalize_enabled_switch(value):
+    if value is False:
+        return False
+    if value is True:
+        value = {}
+    if CONF_NAME not in value:
+        value = {**value, CONF_NAME: "DDP"}
+    return switch.switch_schema(
+        DDPEnabledSwitch,
+        icon="mdi:lan-connect",
+        default_restore_mode="RESTORE_DEFAULT_ON",
+    )(value)
+
+
+DDP_LIGHT_SCHEMA = cv.Schema(
+    {
+        cv.GenerateID(): cv.declare_id(DDPLightTarget),
+        cv.Required(CONF_LIGHT_ID): cv.use_id(LightState),
+        cv.Optional(CONF_DDP_TIMEOUT, default="10s"): cv.positive_time_period_milliseconds,
+        cv.Optional(CONF_DDP_DIS_GAMMA, default=True): cv.boolean,
+        cv.Optional(CONF_DDP_SCALING, default="NONE"): cv.enum(DDP_SCALING, upper=True),
+        cv.Optional(CONF_ACTIVE_SENSOR, default=False): cv.All(
+            cv.Any(cv.boolean, cv.Schema({}, extra=cv.ALLOW_EXTRA)),
+            _normalize_active_sensor,
+        ),
+        cv.Optional(CONF_ENABLED_SWITCH, default=False): cv.All(
+            cv.Any(cv.boolean, cv.Schema({}, extra=cv.ALLOW_EXTRA)),
+            _normalize_enabled_switch,
+        ),
+    }
 )
-DDPComponent = ddp_ns.class_("DDPComponent", cg.Component)
-
-DDP_SCALING = {
-    "PIXEL":    ddp_ns.DDP_SCALE_PIXEL,
-    "STRIP":    ddp_ns.DDP_SCALE_STRIP,
-    "PACKET":   ddp_ns.DDP_SCALE_PACKET,
-    "MULTIPLY": ddp_ns.DDP_SCALE_MULTIPLY,
-    "NONE":     ddp_ns.DDP_NO_SCALING}
-
-CONF_DDP_ID = "ddp_id"
-CONF_DDP_TIMEOUT = "timeout"
-CONF_DDP_DIS_GAMMA = "disable_gamma"
-CONF_DDP_SCALING = "brightness_scaling"
-CONF_ACTIVE_SENSOR = "active_sensor"
-CONF_STATS_INTERVAL = "stats_interval"
 
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
@@ -79,8 +106,9 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(
                 CONF_STATS_INTERVAL, default="0s"
             ): cv.positive_time_period_milliseconds,
+            cv.Optional(CONF_LIGHTS, default=[]): cv.ensure_list(DDP_LIGHT_SCHEMA),
         }
-    ),
+    ).extend(cv.COMPONENT_SCHEMA),
     cv.only_on(
         [
             PLATFORM_ESP32,
@@ -99,47 +127,28 @@ async def to_code(config):
     await cg.register_component(var, config)
     cg.add(var.set_stats_interval(config[CONF_STATS_INTERVAL]))
 
+    for light_conf in config[CONF_LIGHTS]:
+        target = cg.new_Pvariable(light_conf[CONF_ID])
+        full_light_id, light_var = await cg.get_variable_with_full_id(
+            light_conf[CONF_LIGHT_ID]
+        )
+        is_addressable = full_light_id.type.inherits_from(AddressableLightState)
 
-@register_rgb_effect(
-    "ddp",
-    DDPLightEffect,
-    "DDP",
-    {
-        cv.GenerateID(CONF_DDP_ID): cv.use_id(DDPComponent),
-        cv.Optional(CONF_DDP_TIMEOUT): cv.positive_time_period_milliseconds,
-        cv.Optional(CONF_DDP_DIS_GAMMA): cv.boolean,
-        cv.Optional(CONF_DDP_SCALING): cv.enum(DDP_SCALING, upper=True),
-    },
-)
-@register_addressable_effect(
-    "addressable_ddp",
-    DDPAddressableLightEffect,
-    "Addressable DDP",
-    {
-        cv.GenerateID(CONF_DDP_ID): cv.use_id(DDPComponent),
-        cv.Optional(CONF_DDP_TIMEOUT): cv.positive_time_period_milliseconds,
-        cv.Optional(CONF_DDP_DIS_GAMMA): cv.boolean,
-        cv.Optional(CONF_DDP_SCALING): cv.enum(DDP_SCALING, upper=True),
-        cv.Optional(CONF_ACTIVE_SENSOR, default=False): cv.Any(
-            cv.boolean,
-            cv.Schema({}, extra=cv.ALLOW_EXTRA),
-        ),
-    },
-    _normalize_active_sensor,
-)
-async def ddp_light_effect_to_code(config, effect_id):
-    effect = cg.new_Pvariable(effect_id, config[CONF_NAME])
+        cg.add(target.set_light(light_var, is_addressable))
+        cg.add(target.set_timeout(light_conf[CONF_DDP_TIMEOUT]))
+        cg.add(target.set_disable_gamma(light_conf[CONF_DDP_DIS_GAMMA]))
+        cg.add(target.set_scaling_mode(light_conf[CONF_DDP_SCALING]))
 
-    await cg.add_variable(effect.set_ddp, config[CONF_DDP_ID])
-    cg.add_optional(effect.set_timeout, config.get(CONF_DDP_TIMEOUT))
-    cg.add_optional(effect.set_disable_gamma, config.get(CONF_DDP_DIS_GAMMA))
-    cg.add_optional(effect.set_scaling_mode, config.get(CONF_DDP_SCALING))
+        if light_conf.get(CONF_ACTIVE_SENSOR):
+            sens = await binary_sensor.new_binary_sensor(light_conf[CONF_ACTIVE_SENSOR])
+            cg.add(target.set_active_sensor(sens))
 
-    if config.get(CONF_ACTIVE_SENSOR):
-        sensor = await binary_sensor.new_binary_sensor(config[CONF_ACTIVE_SENSOR])
-        cg.add(effect.set_effect_active_sensor(sensor))
+        if light_conf.get(CONF_ENABLED_SWITCH):
+            sw = await switch.new_switch(light_conf[CONF_ENABLED_SWITCH])
+            await cg.register_component(sw, light_conf[CONF_ENABLED_SWITCH])
+            cg.add(sw.set_parent(target))
 
-    return effect
+        cg.add(var.add_target(target))
 
 
 FILTER_SOURCE_FILES = filter_source_files_from_platform(

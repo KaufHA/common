@@ -32,29 +32,34 @@ external_components:
     refresh: always
 ```
 
-(2) Invoke the ddp component by adding `ddp:` at the top level of your yaml file.  Top level means that `ddp:` is at the beginning of its line and not tabbed over at all.  This can be seen in the first line of both examples below.
+(2) Configure `ddp:` at the top level of your yaml file with a `lights:` list pointing at one or more light entities. Each target automatically detects whether `light_id` is an addressable strip or a single RGB/RGBW light.
 
-Optional ddp component configuration:
+Optional top-level `ddp:` configuration:
 - **stats_interval** (*Optional*, [Time](https://esphome.io/guides/configuration-types.html#config-time)): Log debug stats (packets/sec, last packet size, source) with the specified interval. Defaults to `0s` which disables stats collection/logging.
+- **lights** (*Optional*, list): List of light targets to receive DDP data in order from the UDP packet payload.
 
-(3) Add either ddp or addressable_ddp as an effect to any light entity.  The ddp effect is for single lights such as bulbs.  The addressable_ddp effect is for addressable lights such as RGB strips.
-
-Either effect can optionally utilize the following configuration variables:
-- **name** (*Optional*, string): The name of the effect.  Defaults to `DDP` for the ddp effect and `Addressable DDP` for the addressable_ddp effect.
-- **timeout** (*Optional*, [Time](https://esphome.io/guides/configuration-types.html#config-time)): A duration of time after which, if no DDP packets are received, the light will automatically return to the color set via Home Assistant.  Defaults to `10s`.  Set to `0s` to disable timeout.
-- **disable_gamma** (*Optional*, boolean): If true, gamma will be disabled for color values received via ddp.  If set to false, gamma will not be disabled.  Defaults to `true`.
+Per-light configuration variables under `lights:`:
+- **light_id** (**Required**, ID): The `id:` of the light entity to drive (works for both addressable strips and single RGB/RGBW lights).
+- **timeout** (*Optional*, [Time](https://esphome.io/guides/configuration-types.html#config-time)): A duration of time after which, if no DDP packets are received, the light automatically restores its previous state (previous Home Assistant color/brightness if it was ON, or turns back OFF if it was OFF). Defaults to `10s`. Set to `0s` to disable timeout.
+- **disable_gamma** (*Optional*, boolean): If true, gamma will be disabled for color values received via DDP. Defaults to `true`.
 - **brightness_scaling** (*Optional*): Control whether and how DDP values will be scaled by the Home Assistant light entity brightness.
   - `NONE` (default) - DDP values will be displayed as received without being scaled based on the Home Assistant entity brightness.
-  - `MULTIPLY` - All received DDP values will be multiplied by the Home Assistant entity brightness before being displayed, where the entity brightness is considered a float value between 0.0 and 1.0.
+  - `MULTIPLY` - Reserved option (currently leaves brightness unscaled on addressable lights, matching previous behavior).
   - `PIXEL` - Each pixel will individually be scaled up or down to the brightness of the Home Assistant light entity.
-  - `STRIP` - Each strip will be scaled up or down so that the brightest pixel of the strip is at the brightness of the Home Assistant light entity.  `PIXEL` and `STRIP` are the same for bulbs.
-  - `PACKET` - Each entire packet will be scaled so that the brightest pixel of the packet is at the brightness of the Home Assistant light entity.  `PACKET` and `STRIP` are the same for devices with one LED strip.  
-- **active_sensor** (*Optional*, addressable_ddp only, boolean or mapping): Creates a binary sensor to show if the Addressable DDP effect is actively driving the output (ON) or if no DDP packets have been received and the state is reverted to the ESPHome/Home Assistant color (OFF - after optional timeout above). Set to `true` to create the binary sensor, or set to a mapping with `name: My Custom Sensor Name` to customize the name of the sensor. 
+  - `STRIP` - Each strip will be scaled up or down so that the brightest pixel of the strip is at the brightness of the Home Assistant light entity. `PIXEL` and `STRIP` are the same for bulbs.
+  - `PACKET` - Each entire packet will be scaled so that the brightest pixel of the packet is at the brightness of the Home Assistant light entity. `PACKET` and `STRIP` are the same for devices with one LED strip.
+- **active_sensor** (*Optional*, boolean or mapping): Creates a binary sensor to show if DDP is actively driving the output (`ON`) or idle/restored (`OFF`). Set to `true` to create the binary sensor (default name `DDP Active`), or pass a mapping with `name: My Custom Sensor Name`.
+- **enabled_switch** (*Optional*, boolean or mapping): Creates a switch to allow or ignore incoming DDP packets from Home Assistant (`default_restore_mode: RESTORE_DEFAULT_ON`). Turning it off mid-stream immediately restores the light. Set to `true` (default name `DDP`) or pass a mapping with `name: My Custom Switch Name`.
 
-DDP example:
+Single RGB/RGBW light example:
 
-```
+```yaml
 ddp:
+  lights:
+    - light_id: kauf_light
+      timeout: 10s
+      disable_gamma: true
+      brightness_scaling: none
 
 light:
   - platform: rgb
@@ -63,39 +68,32 @@ light:
     red: pwm_red
     green: pwm_green
     blue: pwm_blue
-    effects:
-      - ddp:
-          name: DDP
-          timeout: 10s
-          disable_gamma: true
-          brightness_scaling: none
 ```
 
-Addressable DDP example:
+Addressable strip example:
 
-```
+```yaml
 ddp:
+  lights:
+    - light_id: test_strip
+      timeout: 2500ms
+      disable_gamma: true
+      brightness_scaling: none
+      active_sensor: true
+      enabled_switch: true
 
 light:
   - platform: neopixelbus
+    id: test_strip
     type: GRB
     variant: WS2811
     pin: D1
     num_leds: 10
     name: "Test DDP Strip"
-    effects:
-      - addressable_ddp:
-          name: Addressable DDP
-          timeout: 10s
-          disable_gamma: true
-          brightness_scaling: none
-          active_sensor: true
 ```
 > **NOTE**: The [NeoPixelBus](https://esphome.io/components/light/neopixelbus/) component does not currently work with the ESP-IDF Framework. Instead, you can use the [ESP32 RMT LED Strip](https://esphome.io/components/light/esp32_rmt_led_strip/) or [SPI LED Strip Light](https://esphome.io/components/light/spi_led_strip/) components.
 
-(4)  Activate the effect.  The effects can be enabled by turning on the light in Home Assistant and then selecting the effect from the light entity's information popup as below:
-
-![image](https://user-images.githubusercontent.com/89616381/206888603-fbd7d5e8-6ccd-4c30-bac6-235cc163dc8c.png)
+(3) Stream DDP data directly to the device's IP on UDP port `4048`. No light effect needs to be selected in Home Assistant — the light turns on automatically when packets arrive and restores its previous ON/OFF state after `timeout`. Use the optional `enabled_switch` if you want to temporarily ignore incoming DDP traffic.
 
 This component is a work in progress with only basic functionality completed so far.  Still to implement:
 - Chain or Tree excess DDP pixels, i.e., forward unused pixel data to subsequent IP addresses.
