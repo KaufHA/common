@@ -93,6 +93,10 @@ void DDPLightTarget::restore_light_() {
     it->setup_state(this->state_);
   }
 
+  // Must clear active BEFORE call.perform(), otherwise AddressableLight::update_state()
+  // returns early and leaves the last DDP pixel frame frozen on the strip.
+  this->set_active_(false);
+
   if (!this->was_on_) {
     auto call = this->state_->turn_off();
     call.set_transition_length_if_supported(0);
@@ -115,8 +119,6 @@ void DDPLightTarget::restore_light_() {
     call.set_save(false);
     call.perform();
   }
-
-  this->set_active_(false);
 }
 
 void DDPLightTarget::check_timeout() {
