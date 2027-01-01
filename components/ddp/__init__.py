@@ -129,10 +129,10 @@ async def to_code(config):
 
     for light_conf in config[CONF_LIGHTS]:
         target = cg.new_Pvariable(light_conf[CONF_ID])
-        light_var = await cg.get_variable(light_conf[CONF_LIGHT_ID])
-        is_addressable = light_conf[CONF_LIGHT_ID].type.inherits_from(
-            AddressableLightState
+        full_light_id, light_var = await cg.get_variable_with_full_id(
+            light_conf[CONF_LIGHT_ID]
         )
+        is_addressable = full_light_id.type.inherits_from(AddressableLightState)
 
         cg.add(target.set_light(light_var, is_addressable))
         cg.add(target.set_timeout(light_conf[CONF_DDP_TIMEOUT]))
